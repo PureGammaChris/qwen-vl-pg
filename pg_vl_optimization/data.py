@@ -16,6 +16,15 @@ _SHA = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
+class TeacherAcceptanceError(ValueError):
+    """Curation completed but did not meet requirements for a training export."""
+
+    def __init__(self, reasons, report):
+        super().__init__("Teacher export declined: " + "; ".join(reasons))
+        self.reasons = reasons
+        self.report = report
+
+
 def file_sha(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -41,7 +50,7 @@ def new_output_dir(output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".pg-vl-", dir=output.parent) as work:
         payload = Path(work) / "payload"
-        payload.mkdir()
+        payload.mkdir(mode=0o700)
         yield payload
         if output.exists() or output.is_symlink():
             raise FileExistsError(output)
@@ -74,6 +83,13 @@ def task_digest(tasks):
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+def image_training_tasks(tasks):
+    selected = {key: item for key, item in tasks.items() if item.get("image")}
+    if not selected:
+        raise ValueError("No single-image training tasks")
+    return selected
+
+
 def _select_calibration(tasks, limit):
     # Select one representative per latent group and alternate strata.
     groups = defaultdict(list)
@@ -94,7 +110,7 @@ def _select_calibration(tasks, limit):
 def prepare_calibration(root, output, *, limit=30, min_groups=3):
     if type(limit) is not int or type(min_groups) is not int or not 1 <= min_groups <= limit <= 512:
         raise ValueError("Require 1 <= min_groups <= limit <= 512")
-    train = split_tasks(root, "train")
+    train = image_training_tasks(split_tasks(root, "train"))
     selected = _select_calibration(train, limit)
     if len(selected) < min_groups:
         raise ValueError(f"Only {len(selected)} distinct training groups, need {min_groups}")
@@ -128,28 +144,39 @@ def _canonical_response(family, response):
 
 
 def curate_teacher(root, predictions, output, *, teacher_model, teacher_revision,
-                   minimum_iou=0.9, min_accept_rate=0.5):
+                   minimum_iou=0.9, min_accept_rate=0.5, min_family_accept_rate=0.0,
+                   require_complete_groups=False, expected_tasks_sha256=None):
     """Filter typed teacher responses and emit training-compatible JSONL."""
-    if not teacher_model.strip():
+    if not isinstance(teacher_model, str) or not teacher_model.strip():
         raise ValueError("Provide a teacher model identifier")
     require_revision(teacher_revision)
     require_fraction(minimum_iou, "minimum_iou")
     require_fraction(min_accept_rate, "min_accept_rate")
+    require_fraction(min_family_accept_rate, "min_family_accept_rate")
     if minimum_iou < 0.5:
         raise ValueError("minimum_iou cannot be below the verifier's 0.5 floor")
-    train = split_tasks(root, "train")
-    gold = load_gold(root, train, splits=("train",))
-    # Parse teacher input from a stable byte snapshot so the recorded digest
-    # refers to the precise rows used for curation.
+    all_train = split_tasks(root, "train")
+    train = image_training_tasks(all_train)
+    tasks_sha256 = task_digest(train)
+    if expected_tasks_sha256 is not None and tasks_sha256 != expected_tasks_sha256:
+        raise ValueError("Training task snapshot changed since collection")
+    # Snapshot the only two inputs whose exact bytes need to match the
+    # recorded digest. Reference answers are only opened here, during curation.
     with TemporaryDirectory(prefix="pg-teacher-") as work:
         snapshot = Path(work) / "teacher.jsonl"
         shutil.copyfile(predictions, snapshot)
         prediction_digest = file_sha(snapshot)
         rows = load_predictions(snapshot, train)
+        gold_snapshot = Path(work) / "gold-train.jsonl"
+        shutil.copyfile(Path(root) / gold_snapshot.name, gold_snapshot)
+        gold_digest = file_sha(gold_snapshot)
+        gold = load_gold(work, all_train, splits=("train",))
     accepted = []
     counts = Counter()
     family_outcomes = defaultdict(Counter)
-    for item_id, item in sorted(train.items()):
+    grouped = defaultdict(list)
+    outcomes = {}
+    for item_id, item in train.items():
         row = rows.get(item_id)
         response = row.get("text") if row else None
         if row is None:
@@ -160,31 +187,51 @@ def curate_teacher(root, predictions, output, *, teacher_model, teacher_revision
             status, iou = check_answer(item["family"], response, gold[item_id])
             if status == "correct" and iou is not None and iou < minimum_iou:
                 status = "insufficient_iou"
+        grouped[item["group"]].append(item_id)
+        outcomes[item_id] = status
+    complete_groups = {group for group, ids in grouped.items()
+                       if all(outcomes[item_id] == "correct" for item_id in ids)}
+    for item_id, item in sorted(train.items()):
+        status = outcomes[item_id]
+        if status == "correct" and require_complete_groups and item["group"] not in complete_groups:
+            status = "incomplete_group"
         counts[status] += 1
         family_outcomes[item["family"]][status] += 1
         if status == "correct":
             accepted.append({"id": item_id, "split": "train", "group_id": item["group"],
                              "images": [item["image"]], "prompt": item["prompt"],
-                             "response": _canonical_response(item["family"], response)})
+                             "response": _canonical_response(item["family"], rows[item_id]["text"])})
     rate = len(accepted) / len(train)
+    family_rates = {family: statuses["correct"] / sum(statuses.values())
+                    for family, statuses in family_outcomes.items()}
+    reasons = []
     if not accepted or rate < min_accept_rate:
-        raise ValueError(f"Teacher filtered to {len(accepted)}/{len(train)} rows, below acceptance gate "
-                         f"{min_accept_rate:g}; counts={dict(counts)}")
+        reasons.append(f"accepted {len(accepted)}/{len(train)} rows, below acceptance gate {min_accept_rate:g}")
+    for family, family_rate in sorted(family_rates.items()):
+        if family_rate < min_family_accept_rate:
+            reasons.append(f"{family} accept rate {family_rate:g} below {min_family_accept_rate:g}")
+    report = {
+        "schema": 1,
+        "method": "verified sequence-level response distillation",
+        "split": "train",
+        "teacher_model": teacher_model,
+        "teacher_revision": teacher_revision,
+        "teacher_predictions_sha256": prediction_digest,
+        "source_tasks_sha256": tasks_sha256,
+        "source_train_gold_sha256": gold_digest,
+        "excluded_nonimage_tasks": len(all_train) - len(train),
+        "accept_rate": rate, "counts": dict(counts), "minimum_iou": minimum_iou,
+        "min_accept_rate": min_accept_rate, "min_family_accept_rate": min_family_accept_rate,
+        "require_complete_groups": require_complete_groups,
+        "complete_groups": len(complete_groups), "groups": len(grouped),
+        "by_family": {family: dict(statuses) for family, statuses in family_outcomes.items()},
+        "accept_rate_by_family": family_rates,
+    }
+    if reasons:
+        raise TeacherAcceptanceError(reasons, report)
     with new_output_dir(output) as destination:
         manifest = destination / "train.jsonl"
         write_jsonl(manifest, accepted)
-        report = {
-            "schema": 1,
-            "method": "verified sequence-level response distillation",
-            "split": "train",
-            "teacher_model": teacher_model,
-            "teacher_revision": teacher_revision,
-            "teacher_predictions_sha256": prediction_digest,
-            "source_tasks_sha256": task_digest(train),
-            "source_train_gold_sha256": file_sha(Path(root) / "gold-train.jsonl"),
-            "training_manifest_sha256": file_sha(manifest),
-            "accept_rate": rate, "counts": dict(counts), "minimum_iou": minimum_iou,
-            "by_family": {family: dict(statuses) for family, statuses in family_outcomes.items()},
-        }
+        report["training_manifest_sha256"] = file_sha(manifest)
         write_json(destination / "provenance.json", report)
     return report

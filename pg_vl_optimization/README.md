@@ -88,22 +88,29 @@ python -m pg_vl_optimization gate --tasks-root work/fixtures --split dev \
 
 The gate pairs results by task identity and checks accuracy, parseable verifier coverage, drops across task families and difficulty, and optionally a p95 latency ratio. Missing predictions and transport errors fail the gate. Exit 2 records a failed comparison; exit 1 indicates invalid inputs or execution failure. Default thresholds are initial engineering choices and should be calibrated against labeled data and a workload SLO. Review the grouped bootstrap interval and slice denominators. Use the locked `test` split only for the final evaluation after the recipe and thresholds are fixed. If the candidate fails, continue serving BF16 and debug a representative failure slice on dev.
 
-## Curate teacher responses for student LoRA
+## Generate and curate teacher responses for student LoRA
 
-Use a strong, approved local or internal OpenAI-compatible Qwen service as a teacher. Its run consumes prompts and images from train. The verifier executes separately against train references, validates exact OCR, counts, table values and relations, and requires higher IoU by default for grounding responses. Curation rejects prediction IDs outside train, records filtered-row counts, and exports exactly the [training schema](../pg_vl_training/) with the teacher identity and immutable revision in a separate provenance record.
+Use an approved local OpenAI-compatible vision service as the teacher. One example is Qwen3-VL-8B-Instruct served separately from the Qwen3-VL-4B-Instruct student. Start the teacher with the repository's serving launcher using the backend and immutable checkpoint revision available on your host. Use a different teacher checkpoint from the untouched student baseline and record both immutable revisions. A larger teacher can still make task-specific mistakes.
+
+The integrated `teacher-run` command accepts only a literal loopback endpoint. It confirms that the service advertises the requested model ID, then sends the validated single-image training rows. It checks the local image hash again before encoding the request. The service receives the image and prompt. Reference answers are opened in a separate curation step after collection. Holdout labels and videos are outside this training export.
 
 ```bash
-# Set these to the teacher service's model name and checkpoint revision.
-: "${TEACHER_MODEL:?Set TEACHER_MODEL}"
+# Set TEACHER_REVISION to the exact revision used by the running teacher.
 : "${TEACHER_REVISION:?Set TEACHER_REVISION}"
-python -m pg_eval run --data work/fixtures --split train --backend qwen --model "$TEACHER_MODEL" \
-  --base-url http://127.0.0.1:8002/v1 --output work/teacher.jsonl
-python -m pg_vl_optimization distill --tasks-root work/fixtures --predictions work/teacher.jsonl \
-  --teacher-model "$TEACHER_MODEL" --teacher-revision "$TEACHER_REVISION" --output work/student-data
-python -m pg_vl_training audit --manifest work/student-data/train.jsonl --image-root work/fixtures
+python -m pg_vl_optimization teacher-run --tasks-root work/fixtures \
+  --teacher-model Qwen/Qwen3-VL-8B-Instruct --teacher-revision "$TEACHER_REVISION" \
+  --base-url http://127.0.0.1:8002/v1 --output work/teacher-run
+python -m pg_vl_training audit --manifest work/teacher-run/student-data/train.jsonl \
+  --image-root work/fixtures
 ```
 
-This is sequence-level response distillation via supervised tuning. There is no teacher-logit/KL implementation. Compare the trained student against the same unmodified student, keep teacher and student holdout exposure equivalent, and consider a human quality audit before using teacher outputs beyond deterministically verifiable fields. Keep run artifacts and original document images in the approved data environment.
+Set `--api-key-env` only if the loopback service requires a key. The command ignores ambient `OPENAI_API_KEY`. The teacher revision is an operator record because the serving protocol cannot attest it. Keep a companion deployment record with the serving image, checkpoint digest, launch options and network access policy. Confirm that a loopback proxy, if present, points to the approved service.
+
+The verifier checks OCR, counts, table values and spatial relations and applies a higher IoU floor for grounding. By default every sibling in a group must pass to retain the group, so a correct answer on one counterfactual cannot compensate for an incorrect answer on the other. The default overall acceptance threshold is 50%, with a 25% minimum for every family. Treat these percentages as starting values and review coverage by domain before tuning them on new validation data. A request failure, truncated answer, or a reported response model mismatch counts against the request error budget. The default stops collection at the first such error.
+
+The output directory is created with owner-only access on POSIX. Successful runs contain `predictions.jsonl`, `run.json` and `student-data/train.jsonl`, with separate curation provenance. Exit 2 means the collection or acceptance gate failed. That preserves raw predictions and the report without creating a training manifest. Keep raw teacher replies and the original images in the approved data environment. For previously captured predictions, `distill` performs offline curation with the same training schema and optional `--require-complete-groups` and `--min-family-accept-rate`.
+
+This is sequence-level response distillation through supervised tuning. Teacher logits and KL loss are outside this workflow. Measure the fine-tuned student's change from the same untouched 4B checkpoint using a fixed held-out set and identical decoding. Evaluate teacher and student on the same workload with separate reports. The loopback HTTP tests use simulated teacher responses to check collection, isolation, and handoff into the training schema. They do not measure an actual teacher's or student's quality.
 
 ## CPU validation
 

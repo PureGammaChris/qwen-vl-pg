@@ -28,6 +28,24 @@ def _parser():
     distill.add_argument("--teacher-revision", required=True)
     distill.add_argument("--minimum-iou", type=float, default=0.9)
     distill.add_argument("--min-accept-rate", type=float, default=0.5)
+    distill.add_argument("--min-family-accept-rate", type=float, default=0.0)
+    distill.add_argument("--require-complete-groups", action="store_true")
+
+    teacher = commands.add_parser("teacher-run", help="Collect and verify answers from a loopback teacher")
+    teacher.add_argument("--tasks-root", type=Path, required=True)
+    teacher.add_argument("--output", type=Path, required=True)
+    teacher.add_argument("--teacher-model", required=True)
+    teacher.add_argument("--teacher-revision", required=True)
+    teacher.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    teacher.add_argument("--api-key-env", help="Explicit environment variable name for the loopback service")
+    teacher.add_argument("--timeout", type=float, default=120.0)
+    teacher.add_argument("--max-tokens", type=int, default=64)
+    teacher.add_argument("--max-requests", type=int, default=256)
+    teacher.add_argument("--max-request-errors", type=int, default=0)
+    teacher.add_argument("--minimum-iou", type=float, default=0.9)
+    teacher.add_argument("--min-accept-rate", type=float, default=0.5)
+    teacher.add_argument("--min-family-accept-rate", type=float, default=0.25)
+    teacher.add_argument("--allow-partial-groups", dest="require_complete_groups", action="store_false")
 
     ptq = commands.add_parser("ptq", help="Plan or execute Qwen3-VL-4B W8A8 PTQ in a new work directory")
     ptq.add_argument("--model", type=Path, required=True)
@@ -63,6 +81,12 @@ def main(argv=None):
             report = prepare_calibration(**args)
         elif command == "distill":
             report = curate_teacher(**args)
+        elif command == "teacher-run":
+            from .teacher import run_teacher
+
+            report = run_teacher(**args)
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False))
+            return 0 if report["passed"] else 2
         elif command == "ptq":
             report = prepare_ptq(**args)
         else:
@@ -75,7 +99,7 @@ def main(argv=None):
             return 0 if report["passed"] else 2
         print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False))
         return 0
-    except (ValueError, OSError, ImportError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         print(f"{command}: {exc}", file=sys.stderr)
         return 1
 
