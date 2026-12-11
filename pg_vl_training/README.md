@@ -58,6 +58,58 @@ without a fallback. On CUDA, use the [PyTorch wheel matrix](https://pytorch.org/
 to select the appropriate build. The number after `npu:` or `cuda:` is a
 logical index after device visibility filtering.
 
+## Import a governed image dataset
+
+Use `prepare` to convert tasks and verified labels from the existing
+[dataset release](../pg_dataset/README.md) or [evaluation harness](../pg_eval/README.md)
+into the portable image SFT format. Begin in the repository root. This
+preparation step requires Pillow and runs on CPU.
+
+```bash
+# Default production path: training labels only, with a matching release receipt.
+python -m pg_vl_training.prepare \
+  --data /data/releases/v1/model_input --references /data/releases/v1/private \
+  --families ocr table grounding --output /data/sft/train-v1
+
+python -m pg_vl_training audit \
+  --manifest /data/sft/train-v1/manifest.jsonl --image-root /data/sft/train-v1
+```
+
+For a `pg_eval fixtures` directory or an already assembled scoring root,
+pass it as `--data` and omit `--references`. Add `--include-dev` only for a
+diagnostic package whose optimizer still consumes training rows alone.
+Without this flag the importer does not open either dev or test gold.
+It never imports `test` or opens `gold-test.jsonl`. For a detached
+release, it verifies the receipt and checks the selected label manifests
+against their recorded SHA-256 digests. Keep the receipt in a trusted
+reviewer environment. Its integrity checks do not authenticate its author.
+
+The importer validates all task splits and media hashes, checks static PNG
+pixel data for exact duplicates across groups or splits, and copies only the
+selected images. It preserves the original prompt, source group, locale,
+and encoded image. It makes no geometric modifications. Grounding PNGs
+must have normalized EXIF orientation so coordinates still refer to the
+verified 256×256 media. OCR keeps leading zeros and CJK characters, table
+cells are plain integer text, and bounding boxes are four-coordinate JSON
+arrays. Each rendered answer must pass its original task verifier. Video
+tasks are excluded from this image-only trainer.
+
+The output contains `manifest.jsonl`, `media/`, `lineage.jsonl`, and
+`source_report.json`. The report records the release ID for detached inputs,
+data and lineage fingerprints, and row counts by split and family. Store
+the export as private training data. The checks establish schema, integrity,
+source group isolation, and exact duplicates. Human review for rights,
+privacy, and label quality and optional near-duplicate review belong in
+the upstream dataset release process.
+
+Use `manifest.jsonl` and the export directory as the `--manifest` and
+`--image-root` parameters below. Adding dev enables local response NLL
+and generation diagnostics. For final task-specific quality, run inference
+using the protected held-out **task** manifest, then score with the
+separately held gold. The `pg_eval` verifier measures exact OCR and table
+answers and bounding box IoU. Those acceptance metrics complement the
+training comparison's NLL and character error rate.
+
 ## Audit and train with local inputs
 
 Use one UTF-8 JSON object per line. Each example has exactly one static JPEG,
@@ -182,7 +234,10 @@ The offline test constructs tiny random Qwen3-VL weights and a stock processor.
 It checks the response-only loss against the upstream model's label loss,
 runs a real optimizer update, merges and reloads safetensors, verifies that
 logits change and vision weights remain unchanged, evaluates the same holdout
-with all three artifacts, and rejects a modified dataset or adapter. Ascend/CUDA FP32/BF16 operator coverage, full 4B/8B memory sizing,
+with all three artifacts, and rejects a modified dataset or adapter. A
+second CPU integration test imports OCR, table, and grounding fixtures,
+runs one optimizer update over its train rows, and scores its dev rows on
+both exact weight artifacts. Ascend/CUDA FP32/BF16 operator coverage, full 4B/8B memory sizing,
 application accuracy, distributed training, QLoRA, and video training need
 separate validation or implementation. The pathways in this module make no
 claim of accelerator hardware results, multi-card training, or production

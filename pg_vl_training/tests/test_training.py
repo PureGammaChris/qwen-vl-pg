@@ -128,7 +128,7 @@ class DatasetTests(DatasetFixture):
 @unittest.skipUnless(os.environ.get("PG_VL_TINY_TRAIN") == "1",
                      "set PG_VL_TINY_TRAIN=1 in the pinned training environment")
 class TinyQwenTests(DatasetFixture):
-    def _checkpoint(self):
+    def _checkpoint(self, extra_vocabulary=()):
         import torch
         from tokenizers import Tokenizer, models, pre_tokenizers
         from transformers import (Qwen2TokenizerFast, Qwen2VLImageProcessorFast, Qwen3VLConfig,
@@ -137,7 +137,7 @@ class TinyQwenTests(DatasetFixture):
         tokenizer_path = self.root / "tokenizer.json"
         names = ("<|endoftext|>", "<|im_start|>", "<|im_end|>", "<|vision_start|>", "<|vision_end|>",
                  "<|image_pad|>", "<|video_pad|>", "user", "assistant", "Read", "the", "value", "4", "42", ".")
-        vocab = {key: index for index, key in enumerate(names)}
+        vocab = {key: index for index, key in enumerate(dict.fromkeys((*names, *extra_vocabulary)))}
         raw = Tokenizer(models.WordLevel(vocab=vocab, unk_token="<|endoftext|>"))
         raw.pre_tokenizer = pre_tokenizers.Whitespace()
         raw.add_special_tokens(list(names[:7]))
@@ -158,7 +158,7 @@ class TinyQwenTests(DatasetFixture):
             tokenizer, Qwen3VLVideoProcessor(), chat_template=template,
         )
         config = Qwen3VLConfig(
-            text_config=dict(vocab_size=32, hidden_size=32, intermediate_size=48,
+            text_config=dict(vocab_size=max(32, len(vocab)), hidden_size=32, intermediate_size=48,
                              num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=2,
                              head_dim=16, max_position_embeddings=128,
                              rope_scaling={"rope_type": "default", "mrope_section": [4, 2, 2]},
