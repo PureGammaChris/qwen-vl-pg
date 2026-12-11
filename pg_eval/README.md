@@ -108,3 +108,5 @@ python -m pg_eval review --data /tmp/pg-eval --reviews /tmp/reviews.jsonl \
 ```
 
 Review acceptance rates by submission batch and report review coverage. Inspect per-criterion confusion counts and Cohen's kappa with observed agreement. All-pass or all-fail criteria can leave kappa undefined. Wilson intervals assume independent reviewed items and are descriptive here because reviewed siblings may correlate. Adjudicate discordant cases before changing the rubric, then evaluate the revised version on fresh tasks.
+
+For an Ascend and CUDA comparison at the same model revision, see [paired accelerator acceptance](../pg_acceptance/README.md).

@@ -1,6 +1,7 @@
 """Run model-facing tasks without opening any reference answers."""
 
 import json
+import re
 from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter_ns
@@ -12,11 +13,23 @@ def _build_backend(args):
     if args.backend == "llava":
         from pg_llava import LlavaRuntime, RuntimeConfig
 
-        model = LlavaRuntime.load(RuntimeConfig(model=args.model, device=args.device, revision=args.revision, offline=args.offline))
+        model = LlavaRuntime.load(RuntimeConfig(model=args.model, device=args.device, revision=args.revision,
+                                                precision=getattr(args, "precision", "auto"), offline=args.offline))
 
         def predict(prompt, path, kind):
             options = {"video": path, "video_frames": args.video_frames} if kind == "video" else {"images": [str(path)]}
             return model.generate(prompt, **options, max_new_tokens=args.max_tokens).text
+
+        if getattr(args, "runtime_report", None) is not None:
+            if Path(args.model).is_dir() or not re.fullmatch(r"[a-f0-9]{40}", args.revision or ""):
+                raise ValueError("Runtime evidence requires a named Hugging Face model and its exact 40-character revision")
+            resolved = getattr(model.model.config, "_commit_hash", None)
+            if resolved != args.revision:
+                raise ValueError("The loaded LLaVA snapshot does not match the requested revision")
+            predict.runtime_report = {
+                **model.metadata, "kind": "llava-eval-runtime", "model": args.model, "hf_revision": resolved,
+                "max_new_tokens": args.max_tokens, "video_frames": args.video_frames, "warmup_requests": 0,
+            }
 
     else:
         from pg_qwenvl.client import Client, Media

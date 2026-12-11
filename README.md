@@ -8,6 +8,7 @@ This fork adds a modern Qwen3-VL engineering workflow alongside the original Qwe
 | [Auditable LoRA fine-tuning](pg_vl_training/README.md) | Source-group and image leakage checks, response-only loss, adapter and merged safetensors provenance |
 | [Quantization and response distillation](pg_vl_optimization/README.md) | Train-only calibration, candidate Ascend W8A8 recipe, verified teacher outputs, paired acceptance gate |
 | [Reproducible evaluation](pg_eval/README.md) | Synthetic OCR, tables, image reasoning and grounding, deterministic grading and human review diagnostics |
+| [Paired accelerator acceptance](pg_acceptance/README.md) | Record matching weights, task fingerprints and quality and latency evidence across Ascend and CUDA |
 | [Public model CPU check](docs/qwen-cpu-reference.md) | Official Qwen3-VL-2B weights on four paired Chinese invoice and table inputs |
 | [Deployment acceptance guide](docs/acceptance.md) | What to measure on each device, how to compare changes, and how to qualify a release |
 | [LLaVA companion fork](https://github.com/PureGammaChris/llava-pg) | LLaVA reference inference and scanned PDF intake |

@@ -6,3 +6,4 @@ python -m unittest discover -s tests -p 'test_qwenvl*.py' -v
 python -m unittest discover -s pg_vl_training/tests -v
 python -m unittest discover -s pg_vl_optimization/tests -v
 python -m unittest discover -s pg_eval/tests -v
+python -m unittest discover -s pg_acceptance/tests -v

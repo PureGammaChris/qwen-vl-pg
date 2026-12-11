@@ -40,6 +40,9 @@ def _parser():
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--timings", type=Path, help="Optional per-item end-to-end timing JSONL")
     run.add_argument("--device", default="npu:0", help="LLaVA device name")
+    run.add_argument("--precision", choices=("auto", "float16", "bfloat16", "float32"), default="auto",
+                     help="LLaVA runtime precision")
+    run.add_argument("--runtime-report", type=Path, help="Optional LLaVA report from the loaded runtime")
     run.add_argument("--revision", help="LLaVA checkpoint revision")
     run.add_argument("--offline", action="store_true", help="Use only locally available LLaVA model files")
     run.add_argument("--base-url", default="http://127.0.0.1:8000/v1", help="Qwen service API base URL")
@@ -96,12 +99,20 @@ def main(argv=None):
                     raise ValueError("video-frames must be between 1 and 16")
                 if args.backend == "llava" and args.video_frames < 3 and any("video" in task for task in tasks.values()):
                     raise ValueError("Temporal tasks require at least three video frames")
-                if args.timings is not None and args.timings.resolve() == args.output.resolve():
-                    raise ValueError("Output and timings must be different files")
-                for path in (args.output, args.timings):
-                    if path is not None and path.exists():
+                if args.backend == "qwen" and (args.runtime_report is not None or args.precision != "auto"):
+                    raise ValueError("Configure precision and runtime evidence on the Qwen serving host")
+                output_paths = tuple(path for path in (args.output, args.timings, args.runtime_report) if path is not None)
+                if len({path.resolve() for path in output_paths}) != len(output_paths):
+                    raise ValueError("Each output path must be different")
+                for path in output_paths:
+                    if path.exists():
                         raise ValueError(f"Output already exists: {path}")
-                result, status = evaluate(args.data, tasks, args.output, _build_backend(args), args.timings)
+                backend = _build_backend(args)
+                if args.runtime_report is not None:
+                    with args.runtime_report.open("x", encoding="utf-8") as stream:
+                        json.dump(backend.runtime_report, stream, ensure_ascii=False, allow_nan=False)
+                        stream.write("\n")
+                result, status = evaluate(args.data, tasks, args.output, backend, args.timings)
             elif args.command == "review":
                 result = review_report(tasks, read_jsonl(args.reviews), args.rater_a, args.rater_b)
             else:
