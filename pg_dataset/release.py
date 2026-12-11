@@ -292,6 +292,23 @@ def _inside_file(root, name):
     return path
 
 
+def verify_release_inputs(model_input, references, *, gold_splits=("train",)) -> str:
+    """Verify public manifests and selected detached gold without reading other references."""
+    _check(isinstance(gold_splits, (tuple, list)), "gold_splits must contain named splits")
+    _check(all(isinstance(split, str) and split in SPLITS for split in gold_splits),
+           "gold_splits contains an invalid split")
+    _check(len(set(gold_splits)) == len(gold_splits), "gold_splits contains a duplicate")
+    receipt = _receipt(_inside_file(references, "receipt.json"))
+    for filename, sha in receipt["tasks"].items():
+        _check(_object_digest(_inside_file(model_input, filename)) == sha, f"receipt checksum mismatch for {filename}")
+    gold_names = _names("gold")
+    for split in gold_splits:
+        filename = gold_names[split]
+        _check(_object_digest(_inside_file(references, filename)) == receipt["gold"][filename],
+               f"receipt checksum mismatch for {filename}")
+    return receipt["release_id"]
+
+
 def assemble_scoring(model_input, references, output):
     """Verify detached references and assemble an isolated pg_eval scoring root."""
     model_input, references = Path(model_input), Path(references)

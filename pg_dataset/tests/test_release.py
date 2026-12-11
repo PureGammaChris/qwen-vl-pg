@@ -12,7 +12,7 @@ from pathlib import Path
 from pg_dataset.__main__ import main
 from pg_dataset.media import digest_bytes
 from pg_dataset.partition import partition
-from pg_dataset.release import assemble_scoring, build_release
+from pg_dataset.release import assemble_scoring, build_release, verify_release_inputs
 from pg_eval.fixtures import _png_chunk, make_fixtures, write_jsonl
 from pg_eval.verify import load_gold, load_tasks, read_jsonl
 
@@ -126,6 +126,19 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "receipt checksum mismatch"):
             assemble_scoring(folder / "model_input", private, self.root / "mismatched")
         self.assertFalse((self.root / "mismatched").exists())
+
+    def test_selected_receipt_verification_never_needs_heldout_labels(self):
+        destination = self.root / "train-only-release"
+        release = build_release(self._manifest("train-only-inputs", self.tasks), self.media_root, destination)
+        reference, public = destination / "private", destination / "model_input"
+        for filename in ("gold-dev.jsonl", "gold-test.jsonl", "provenance.jsonl", "audit.json"):
+            (reference / filename).unlink()
+        self.assertEqual(verify_release_inputs(public, reference), release["release_id"])
+        with self.assertRaises(FileNotFoundError):
+            verify_release_inputs(public, reference, gold_splits=("test",))
+        (public / "tasks-test.jsonl").write_text("\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "receipt checksum mismatch for tasks-test"):
+            verify_release_inputs(public, reference)
 
     @unittest.skipUnless(find_spec("PIL"), "Pillow is required for perceptual matching")
     def test_dhash_merges_recoded_images_across_source_groups(self):

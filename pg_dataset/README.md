@@ -53,6 +53,8 @@ python -m pg_eval score --data /data/private-scoring/v1 --split test --predictio
 
 Pass only `model_input/` to inference workers when sharing is authorized for those workers. Keep `private/`, the curated input manifest, and the reconstructed scoring directory in the reviewer environment. The private directory contains the reference labels, rights and privacy attestations, split component audit, and a receipt linking the task manifest digests to the gold and provenance. The receipt detects mismatched or changed content and is not a digital signature. Preserve it in trusted storage or sign it separately if you need tamper evidence against someone who can rewrite the package.
 
+A local training integration can call `pg_dataset.release.verify_release_inputs(model_input, references, gold_splits=("train",))`. It verifies the receipt and all public task manifest digests, then checks only the requested gold files. Limit the training worker's filesystem view to the receipt and authorized split labels. Validate the selected media with `pg_eval` before training.
+
 ## Leakage and reproducibility
 
 Exact byte duplicates fail the build. Optional perceptual matching clusters images using a 64-bit grayscale difference hash and a configurable Hamming radius. This method can merge visually similar pages and miss cropped, re-rendered, or visually altered duplicates. It does not inspect video similarity. Use explicit video lineage keys and audit the cluster report before release.
