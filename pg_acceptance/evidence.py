@@ -111,7 +111,8 @@ def backend_for(device):
     return KIND[device.split(":", 1)[0]]
 
 
-def validate_hardware(report, *, engine, mode, device, model, model_identity, source_commit, protocol):
+def validate_hardware(report, *, engine, mode, device, model, model_identity, source_commit, protocol,
+                      files, task_identity, split):
     if mode == "replay":
         require(report == {"kind": "offline-replay"}, "offline replay must use the explicit replay marker")
         return
@@ -165,6 +166,16 @@ def validate_hardware(report, *, engine, mode, device, model, model_identity, so
     ), "Qwen qualification has failed or missing checks")
     modalities = {label for check in checks for label in check["modalities"] if isinstance(label, str)}
     require({"text", "image", "video"} <= modalities, "Qwen qualification lacks text, image or video evidence")
+    run = report.get("evaluation")
+    require(isinstance(run, dict)
+            and run.get("split") == split and run.get("max_new_tokens") == protocol["max_new_tokens"]
+            and run.get("warmup_requests") == protocol["warmup_requests"]
+            and run.get("prior_smoke_requests") == len(checks)
+            and run.get("ordered_tasks_sha256") == task_identity["ordered_tasks_sha256"]
+            and run.get("predictions_sha256") == files["predictions.jsonl"]
+            and run.get("timings_sha256") == files["timings.jsonl"]
+            and run.get("outputs") == task_identity["items"] and run.get("runtime_errors") == 0,
+            "Qwen qualification does not bind these tasks, predictions and timings to its managed container")
     return ({key: serving[key] for key in shared}, report["fixtures_sha256"])
 
 
@@ -205,7 +216,7 @@ def seal(bundle, data, *, split, engine, model, model_identity, source_commit, d
     files = {name: file_hash(evidence_file(bundle, name)) for name in OBSERVATIONS}
     validate_hardware(read_object(evidence_file(bundle, "hardware.json")), engine=engine, mode=mode,
                       device=device, model=model, model_identity=model_identity, source_commit=source_commit,
-                      protocol=protocol)
+                      protocol=protocol, files=files, task_identity=identity, split=split)
     _, stats, _ = observed(bundle, files, tasks, gold)
     manifest = {"schema_version": SCHEMA, "engine": engine, "model": model, "model_identity": model_identity,
                 "source_commit": source_commit, "protocol": protocol, "device": device,
@@ -232,7 +243,7 @@ def read_bundle(path, tasks, gold, identity, split):
     require(isinstance(files, dict) and set(files) == set(OBSERVATIONS) and
             all(is_hex(v, 64) for v in files.values()), "invalid evidence file inventory")
     profile = validate_hardware(read_object(evidence_file(bundle, "hardware.json")),
-                                **{key: record[key] for key in fields if key != "cohort"})
+                                files=files, task_identity=identity, split=split, **{key: record[key] for key in fields if key != "cohort"})
     outcomes, summary, timing = observed(bundle, files, tasks, gold)
     return record, outcomes, summary, timing, profile
 

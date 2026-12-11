@@ -132,10 +132,20 @@ class QwenHardwareSchemaTests(unittest.TestCase):
                   "image": {"id": "sha256:" + "1" * 64},
                   "cleanup": {"ok": True}, "preflight": {"backend": "ascend-a2",
                   "devices": [{"device": "npu:0", "name": "synthetic-device"}]},
-                  "checks": [{"ok": True, "modalities": [kind]} for kind in ("text", "image", "video")]}
+                  "checks": [{"ok": True, "modalities": [kind]} for kind in ("text", "image", "video")],
+                  "evaluation": {"split": "test", "max_new_tokens": 64, "warmup_requests": 0,
+                                 "ordered_tasks_sha256": "5" * 64, "predictions_sha256": "6" * 64,
+                                 "timings_sha256": "7" * 64, "outputs": 12, "runtime_errors": 0,
+                                 "prior_smoke_requests": 3}}
         args = {"engine": "qwen", "mode": "accelerator", "device": "npu:0",
-                "model": report["model"], "model_identity": WEIGHTS, "source_commit": COMMIT, "protocol": PROTOCOL}
+                "model": report["model"], "model_identity": WEIGHTS, "source_commit": COMMIT, "protocol": PROTOCOL,
+                "files": {"predictions.jsonl": "6" * 64, "timings.jsonl": "7" * 64}, "split": "test",
+                "task_identity": {"ordered_tasks_sha256": "5" * 64, "items": 12}}
         validate_hardware(report, **args)
+        with self.assertRaisesRegex(ValueError, "managed container"):
+            validate_hardware({**report, "evaluation": None}, **args)
+        with self.assertRaisesRegex(ValueError, "managed container"):
+            validate_hardware(report, **(args | {"files": {**args["files"], "timings.jsonl": "8" * 64}}))
         with self.assertRaisesRegex(ValueError, "dtype or video frames"):
             validate_hardware(report, **(args | {"protocol": {**PROTOCOL, "video_frames": 9}}))
         local = {"kind": "local_checkpoint", "sha256_or_revision": "4" * 64}

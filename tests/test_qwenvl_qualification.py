@@ -1,4 +1,6 @@
+import hashlib
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -6,9 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from pg_acceptance.evidence import seal
+from pg_eval.fixtures import make_fixtures
+from pg_eval.verify import load_tasks
 from pg_qwenvl import DEFAULT_MODEL
 from pg_qwenvl.deploy import BASE_VLLM, Profile
-from pg_qwenvl.qualification import LABEL, _cleanup, _port_binding, _preflight, load_cases, qualify
+from pg_qwenvl.qualification import LABEL, _cleanup, _port_binding, _preflight, load_cases, qualify, _source_commit
 from pg_qwenvl.smoke import _png
 
 
@@ -76,6 +81,12 @@ class QualificationAPI(BaseHTTPRequestHandler):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_source_check_covers_host_evaluator(self):
+        with patch("pg_qwenvl.qualification._checked", side_effect=[SOURCE, " M pg_eval/runner.py"]) as git:
+            with self.assertRaisesRegex(RuntimeError, "evaluation code"):
+                _source_commit(Path("/checkout"))
+            self.assertEqual(git.call_args.args[0][-2:], ["pg_qwenvl", "pg_eval"])
+
     def test_snapshots_and_hashes_are_stable_and_content_sensitive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -211,6 +222,50 @@ class LifecycleTests(unittest.TestCase):
         self.assertNotIn("path", report["fixture_inventory"][1]["media"][0])
         self.assertEqual(self.server.modalities_seen, ["text", "image_url", "video_url"])
         self.assertEqual(self.commands[-1], ["docker", "rm", "-f", CID])
+
+    def test_rejects_smoke_assets_reused_for_evaluation(self):
+        data = self.root / "eval"
+        make_fixtures(data, split_sizes={"train": 1, "dev": 1, "test": 1})
+        task = next(iter(load_tasks(data, ("test",)).values()))
+        shutil.copyfile(data / task["image"], self.manifest.parent / "image.png")
+        report = self.run_gate(eval_data=data)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["failure"]["stage"], "eval_data")
+        self.assertIn("share media", report["failure"]["message"])
+        self.assertFalse(self.commands)
+
+    def test_same_container_holds_private_predictions_before_cleanup(self):
+        data = self.root / "eval"
+        make_fixtures(data, split_sizes={"train": 1, "dev": 1, "test": 1},
+                      include_video=shutil.which("ffmpeg") is not None, video_groups_per_split=1)
+        reference = (data / "gold-test.jsonl").read_bytes()
+        for answer in data.glob("gold-*.jsonl"):
+            answer.unlink()
+        tasks = load_tasks(data, ("test",))
+        report = self.run_gate(eval_data=data, eval_max_tokens=32)
+        self.assertTrue(report["ok"], report.get("failure"))
+        block = report["evaluation"]
+        self.assertEqual(block["outputs"], len(tasks))
+        self.assertEqual(block["max_new_tokens"], 32)
+        self.assertEqual(block["prior_smoke_requests"], 3)
+        self.assertEqual(block["split"], "test")
+        for file, key in (("predictions.jsonl", "predictions_sha256"), ("timings.jsonl", "timings_sha256")):
+            raw = (self.root / "evidence" / file).read_bytes()
+            self.assertEqual(block[key], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(len(raw.splitlines()), len(tasks))
+        modalities = ["video_url" if "video" in task else "image_url" for task in tasks.values()]
+        self.assertEqual(self.server.modalities_seen, ["text", "image_url", "video_url"] + modalities)
+        self.assertEqual(self.commands[-1], ["docker", "rm", "-f", CID])
+        (data / "gold-test.jsonl").write_bytes(reference)
+        directory = self.root / "evidence"
+        shutil.copyfile(directory / "evidence.json", directory / "hardware.json")
+        receipt = seal(directory, data, split="test", engine="qwen", model=DEFAULT_MODEL,
+                       model_identity=report["model_identity"], source_commit=SOURCE, device="cuda:0",
+                       mode="accelerator", cohort="synthetic", protocol={
+                           "precision": "bfloat16", "max_new_tokens": 32, "video_frames": 12,
+                           "warmup_requests": 0, "decoding": "greedy", "concurrency": 1,
+                       })
+        self.assertEqual(receipt["items"], len(tasks))
 
     def test_unprotected_service_cannot_qualify(self):
         self.server.auth_required = False

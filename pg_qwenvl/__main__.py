@@ -87,6 +87,9 @@ def _parser() -> argparse.ArgumentParser:
     gate.add_argument("--startup-timeout", type=float, default=900.0)
     gate.add_argument("--request-timeout", type=float, default=120.0)
     gate.add_argument("--retain-text", action="store_true", help="retain private model answers and exact references")
+    gate.add_argument("--eval-data", type=Path, help="optional gold-free pg_eval corpus for this same container")
+    gate.add_argument("--eval-split", choices=("dev", "test"), default="test")
+    gate.add_argument("--eval-max-tokens", type=int, default=64)
 
     infer = commands.add_parser("infer", help="send text or local image/video inputs as a chat request")
     _client_options(infer)
@@ -136,7 +139,8 @@ def main(argv=None) -> int:
                 fixtures=args.fixtures, evidence_dir=args.evidence_dir, cache=args.cache,
                 image=args.container_image, offline=args.offline,
                 startup_timeout=args.startup_timeout, request_timeout=args.request_timeout,
-                retain_text=args.retain_text,
+                retain_text=args.retain_text, eval_data=args.eval_data,
+                eval_split=args.eval_split, eval_max_tokens=args.eval_max_tokens,
             )
             _as_json({"ok": record["ok"], "evidence": str(args.evidence_dir / "evidence.json")})
             return 0 if record["ok"] else 1

@@ -226,9 +226,9 @@ def _source_commit(checkout: Path) -> str:
     if not GIT_SHA.fullmatch(sha):
         raise RuntimeError("qualification source has no auditable Git commit")
     if _checked(
-        [*base, "status", "--porcelain", "--untracked-files=all", "--", "pg_qwenvl"], timeout=5
+        [*base, "status", "--porcelain", "--untracked-files=all", "--", "pg_qwenvl", "pg_eval"], timeout=5
     ).strip():
-        raise RuntimeError("commit the qualification runtime before collecting hardware evidence")
+        raise RuntimeError("commit the qualification runtime and evaluation code before collecting hardware evidence")
     return sha
 
 
@@ -250,7 +250,7 @@ def _runtime_snapshot(checkout: Path, destination: Path, source_sha: str) -> Non
     package = destination / "pg_qwenvl"
     package.mkdir(parents=True)
     base = ["git", "-C", str(checkout)]
-    listing = _checked([*base, "ls-tree", "-r", "--name-only", source_sha, "--", "pg_qwenvl"], timeout=5)
+    listing = _checked([*base, "ls-tree", "-r", "--name-only", source_sha, "--", "pg_qwenvl", "pg_eval"], timeout=5)
     names = listing.splitlines()
     if not names or any(not re.fullmatch(r"pg_qwenvl/[A-Za-z0-9_]+\.py", item) for item in names):
         raise RuntimeError("qualification source has an unexpected runtime package layout")
@@ -324,6 +324,55 @@ def _cleanup(cid: str | None, name: str, nonce: str, created: bool) -> dict:
         return {"ok": False, "attempted": True, "container_id": cid, "recovery_name": name}
 
 
+def _private_eval_snapshot(data: Path, split: str, snapshot: Path):
+    from pg_eval.verify import load_tasks, media_kind, media_path
+
+    tasks = load_tasks(data, (split,))
+    if not 1 <= len(tasks) <= 1000:
+        raise ValueError("same-container evaluation requires 1–1000 tasks")
+    remaining = 2 * 1024 * 1024 * 1024
+    for row in tasks.values():
+        kind = media_kind(row)
+        source = media_path(data, row)
+        target = snapshot / row[kind]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        limit = MAX_IMAGE_BYTES if kind == "image" else MAX_VIDEO_BYTES
+        size, digest = _read_asset(source, target, min(limit, remaining))
+        remaining -= size
+        if digest != row["sha256"]:
+            raise ValueError("evaluation media changed while taking the snapshot")
+    return tasks
+
+
+def _eval_file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _record_evaluation(client, tasks, snapshots, evidence_dir, split, max_tokens):
+    from pg_eval.runner import evaluate
+
+    def predict(prompt, path, kind):
+        response = client.complete(prompt=prompt, media=(Media(kind, path),), max_tokens=max_tokens)
+        if response["finish_reason"] != "stop":
+            raise ValueError("evaluation response did not finish normally")
+        return response["text"]
+
+    predictions = evidence_dir / "predictions.jsonl"
+    timings = evidence_dir / "timings.jsonl"
+    counts, status = evaluate(snapshots, tasks, predictions, predict, timings)
+    return {
+        "split": split, "max_new_tokens": max_tokens, "warmup_requests": 0,
+        "ordered_tasks_sha256": _digest(list(tasks.values())),
+        "predictions_sha256": _eval_file_digest(predictions),
+        "timings_sha256": _eval_file_digest(timings),
+        "outputs": counts["outputs"], "runtime_errors": counts["runtime_errors"],
+    }, status
+
+
 def qualify(
     profile: Profile,
     *,
@@ -336,6 +385,9 @@ def qualify(
     startup_timeout: float = 900,
     request_timeout: float = 120,
     retain_text: bool = False,
+    eval_data: Path | None = None,
+    eval_split: str = "test",
+    eval_max_tokens: int = 64,
 ) -> dict:
     if not 15 <= startup_timeout <= 3600 or not 1 <= request_timeout <= 600:
         raise ValueError("startup timeout must be 15–3600 and request timeout 1–600 seconds")
@@ -343,6 +395,8 @@ def qualify(
         raise ValueError("hardware qualification requires --revision or --checkpoint-dir for model provenance")
     if profile.images < 1 or profile.videos < 1:
         raise ValueError("hardware qualification requires both image and video input")
+    if eval_split not in ("dev", "test") or type(eval_max_tokens) is not int or not 1 <= eval_max_tokens <= 512:
+        raise ValueError("same-container evaluation needs dev/test and a 1–512 token limit")
     evidence_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
     report = {
         "kind": "qwen-hardware", "schema_version": 1, "backend": profile.backend,
@@ -374,6 +428,14 @@ def qualify(
                 }
                 for row in fixture_inventory
             ]
+            snapshots = Path(snapshot) / "evaluation"
+            tasks = None
+            if eval_data is not None:
+                stage = "eval_data"
+                tasks = _private_eval_snapshot(eval_data, eval_split, snapshots)
+                smoke_digests = {media["sha256"] for row in fixture_inventory for media in row["media"]}
+                if smoke_digests.intersection(row["sha256"] for row in tasks.values()):
+                    raise ValueError("smoke fixtures share media with the evaluation split")
             stage = "host"
             verify_host(profile)
             source_sha = _source_commit(checkout)
@@ -428,6 +490,14 @@ def qualify(
                 if retain_text:
                     check.update({"expected": case.expected, "output": out["text"]})
                 report["checks"].append(check)
+            smoke_passed = all(check["ok"] for check in report["checks"])
+            eval_status = 0
+            if smoke_passed and tasks is not None:
+                stage = "evaluation"
+                report["evaluation"], eval_status = _record_evaluation(
+                    client, tasks, snapshots, evidence_dir, eval_split, eval_max_tokens
+                )
+                report["evaluation"]["prior_smoke_requests"] = len(report["checks"])
             stage = "finalize"
             managed = _inspect(cid)
             _check_owner(managed, cid, nonce)
@@ -437,9 +507,11 @@ def qualify(
                 raise RuntimeError("qualification source changed during the run")
             if profile.checkpoint and _checkpoint_identity(profile.checkpoint.resolve()) != model_identity:
                 raise RuntimeError("local checkpoint files changed during the run")
-            report["ok"] = all(check["ok"] for check in report["checks"])
-            if not report["ok"]:
+            report["ok"] = smoke_passed and not eval_status
+            if not smoke_passed:
                 report["failure"] = {"stage": "verifiers", "message": "one or more fixture answers failed"}
+            elif eval_status:
+                report["failure"] = {"stage": "evaluation", "message": "one or more evaluation requests failed"}
     except (OSError, ValueError, RuntimeError) as error:
         report["failure"] = {"stage": stage, "message": str(error)}
     except KeyboardInterrupt:

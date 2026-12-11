@@ -31,17 +31,19 @@ The optional runtime record comes from the process that loaded the named model a
 
 ## Collect Qwen observations
 
-Follow the accelerator serving guide to run `pg_qwenvl qualify` on each host with the same smoke fixtures and the intended launch settings, including `--video-frames 8` for this example. Keep its successful `evidence.json` as `hardware.json`. Keep the quantization, device count, context, sequence and media limits, and graph setting identical. Use each platform's recorded image digest and record the host driver versions.
+Follow the accelerator serving guide. Run `pg_qwenvl qualify` on each host with the same smoke fixtures, the intended launch settings and the model-facing corpus. Keep the quantization, device count, context, sequence and media limits, and graph setting identical. Use each platform's recorded image digest and record its host driver versions.
 
-Qualification runs labeled smoke checks in a managed container, then removes it. Start an evaluation service with the same checkout, image identity, weights and serving profile. Confirm the evaluation service is on the intended host. The two records are adjacent observations. The paired report checks the qualification record and relies on the operator to confirm the evaluation service settings and identity.
+Qualification runs labeled smoke checks, then evaluates the chosen split through the same authenticated container before cleanup. This stage uses a private media snapshot and never opens gold. The record binds predictions and timings to the verified model, container, and task order. Evaluation exports raw answers into the new private directory. Keep this directory private for nonpublic prompts or media.
 
 ```bash
-mkdir -m 700 "$BUNDLE"
-cp "$QUALIFICATION/evidence.json" "$BUNDLE/hardware.json"
-python -m pg_eval run --backend qwen --model "$MODEL" --base-url http://127.0.0.1:8000/v1 \
-  --data "$DATA_MODEL_VIEW" --split test --max-tokens 64 \
-  --output "$BUNDLE/predictions.jsonl" --timings "$BUNDLE/timings.jsonl"
+python -m pg_qwenvl qualify --backend "$QWEN_BACKEND" --devices 0 \
+  --model "$MODEL" --revision "$REVISION" --video-frames 8 \
+  --fixtures "$SMOKE_FIXTURES" --evidence-dir "$BUNDLE" \
+  --eval-data "$DATA_MODEL_VIEW" --eval-split test --eval-max-tokens 64
+cp "$BUNDLE/evidence.json" "$BUNDLE/hardware.json"
 ```
+
+Set `QWEN_BACKEND` to `ascend-a2`, `ascend-a3`, or `cuda` to match each host. Use the logical device from the report when sealing. A report from the smoke-only mode is useful for diagnosing deployment and is ineligible for the paired gate.
 
 For Qwen, use BF16 as the engine dtype and take the frame count from the server profile. If the same local weights are used on both hosts, pass the 64-character `model_identity.sha256_or_revision` from the qualification record as `--checkpoint-sha256` when sealing. Keep the verified local checkpoints read-only. The paired gate does not cover INT8 versus BF16 quality comparisons. Use the optimization package's quantization acceptance procedure for that comparison.
 
@@ -65,6 +67,6 @@ python -m pg_acceptance compare --data "$DATA_WITH_GOLD" --split test --purpose 
   --min-groups 15 --max-p95-ratio 2 > paired-report.json
 ```
 
-The report includes strict accuracy, verifier coverage, paired differences with group-bootstrap intervals and per-family changes. Verifier coverage is the share of items whose responses the verifier could score as correct or incorrect. Inference errors and missing cases cannot pass. P95 is shown only when all requests were timed on both sides. Timings cover serial, non-streaming requests after model load. The runner performs no warmup and does not measure TTFT, concurrent throughput or peak memory. Exit status 1 means a threshold failed. Exit status 2 indicates invalid evidence or a mismatched protocol.
+The report includes strict accuracy, verifier coverage, paired differences with group-bootstrap intervals and per-family changes. Verifier coverage is the share of items whose responses the verifier could score as correct or incorrect. Inference errors and missing cases cannot pass. P95 is shown only when all requests were timed on both sides. Timings cover serial, non-streaming requests after model load. The runner performs no extra warmup and does not measure TTFT, concurrent throughput or peak memory. Qwen performs the matching smoke requests before the timed split. LLaVA starts timing with the first request after model load. Exit status 1 means a threshold failed. Exit status 2 indicates invalid evidence or a mismatched protocol.
 
 For a dry exercise use `{"kind":"offline-replay"}` as `hardware.json`, `--device cpu --mode replay` to seal and `--purpose replay` to compare. Replay and CPU references are ineligible for the portability gate. Hash checks detect changes to captured files and scoring inputs. The reports are not signed hardware attestations.

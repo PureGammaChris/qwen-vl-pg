@@ -146,3 +146,5 @@ python3 -m unittest discover -s tests -p 'test_qwenvl*.py' -v
 - [vLLM v0.30.0 NVIDIA 镜像与构建产物](https://github.com/vllm-project/vllm/releases/tag/v0.30.0)
 - [vLLM v0.30.0 引擎参数](https://docs.vllm.ai/en/v0.30.0/configuration/engine_args/)
 - [vLLM 权限边界和生产安全设置](https://docs.vllm.ai/en/v0.30.0/usage/security/)
+
+如需让设备预检、精度回归和延迟来源都关联到同一个容器，使用 `--eval-data` 传入只含任务与媒体的目录。冒烟通过后，工具在清理容器前执行 `--eval-split dev|test` 中的全部任务，将原始回答与逐条延迟保存在新建的私有验收目录内。它按媒体哈希生成临时副本，最多支持 1000 条任务和 2 GiB 媒体。冒烟和留出集不得共用相同的媒体文件。参考答案不进入容器，也不会由验收进程读取。按[双平台验收流程](../pg_acceptance/README.md)核对这两份输出的哈希，再独立评分。
