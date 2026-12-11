@@ -1,0 +1,55 @@
+# Score Qwen image and video batches
+
+The [batch runner](../pg_vl_batch/) executes a manifest and exports durable request states. This companion tool uses the separate references in [pg_eval](../pg_eval/) to report verified quality, operational failures and successful request latency. Preparation and scoring run offline with the standard library. The model may run on a separate host.
+
+## Prepare an inference manifest
+
+From the repository root, set `DATA_MODEL_VIEW` to the folder containing the selected task manifest and its original media paths. Keep only the task manifest and media on the serving host. Use the development split to set thresholds before scoring a locked test split.
+
+```bash
+mkdir -m 700 batch-eval
+python -m pg_vl_batch_quality prepare --data "$DATA_MODEL_VIEW" --split dev \
+  --max-tokens 64 --output batch-eval/dev-requests.jsonl
+```
+
+Use `--family ocr`, `--family table` or `--family temporal` to test a single task family. Use the same filter again when scoring. The manifest preserves each item ID, its prompt, and its media kind, relative path and digest. It contains no verifier answers, task groups or metadata about the scoring split. `prepare` verifies the selected media and uses the runner's parser to check the manifest before publishing it.
+
+## Collect and export observations
+
+Set `MODEL` to the exact ID advertised by an approved OpenAI-compatible server. Use the same manifest, media bytes, decode budgets and concurrency for baseline and candidate runs. Record the exact checkpoint, serving configuration and request policy separately.
+
+```bash
+python -m pg_vl_batch run --manifest batch-eval/dev-requests.jsonl \
+  --media-root "$DATA_MODEL_VIEW" --model "$MODEL" --base-url http://127.0.0.1:8000/v1 \
+  --parallel 2 --workdir batch-eval/candidate-job
+python -m pg_vl_batch export --workdir batch-eval/candidate-job --output batch-eval/candidate.jsonl
+```
+
+Export is useful even when the run reports failed or unfinished requests. To compare two runs, run the identical manifest against the baseline under a different work directory, then export it as `batch-eval/baseline.jsonl`.
+
+## Score on the reference host
+
+Use `DATA_WITH_GOLD` for the folder that contains the same selected task manifest and media, plus its gold labels.
+
+```bash
+python -m pg_vl_batch_quality score --data "$DATA_WITH_GOLD" --split dev \
+  --manifest batch-eval/dev-requests.jsonl --candidate batch-eval/candidate.jsonl \
+  --baseline batch-eval/baseline.jsonl --min-accuracy 0.8 --min-stop-rate 1 \
+  --max-accuracy-drop 0.05 --max-p95-ratio 1.25 --output batch-eval/report.json
+```
+
+Omit `--baseline`, `--max-accuracy-drop` and `--max-p95-ratio` for a single run. These example thresholds are illustrative. No thresholds are selected by default. Exit 0 means the report was written with no threshold violations, or was diagnostic only. Exit 1 means invalid inputs or an I/O error. Exit 2 means a configured threshold failed and the report is available. Outputs are owner-only files on POSIX and creation never replaces an existing path.
+
+The scorer checks that the selected sample IDs, prompts and media match the batch manifest exactly. Every output row must match the manifest digest and its own request digest, ordinal and modality. It rejects duplicate or unknown IDs. Missing, pending and failed requests count against the total when computing strict quality, and a response that ended without `stop` cannot earn correctness. The report includes overall and sliced verifier coverage, strict accuracy, grounding IoU where applicable, response states, attempts, and the latest redacted error code or HTTP status. Report files do not contain raw replies, prompts or gold labels. Raw exports do contain model replies and should stay in the approved data environment.
+
+Latency is nearest-rank p50, p95 and p99 from final successful `stop` responses. The clock includes HTTP, service queue time, generation and reading the response. It excludes input preparation, local dispatch wait, earlier attempts and backoff. The report includes image and video coverage separately and retains the latency sample count beside each percentile. Comparing partial runs uses only IDs that completed on both sides, with matched coverage shown. A p95 threshold requires complete matched coverage and a finite ratio. Throughput, TTFT and device memory are outside this report.
+
+Paired quality compares all selected task IDs and preserves groups when calculating the bootstrap interval and sign-permutation statistic. Synthetic tests establish the workflow's behavior. External corpus quality, hardware placement and runtime compatibility need independent evidence. Use the [hardware acceptance workflow](../pg_acceptance/) for a paired accelerator comparison.
+
+## Offline checks
+
+```bash
+python -m unittest discover -s pg_vl_batch_quality/tests -v
+```
+
+FFmpeg enables the real image and MP4 fixture tests. The loopback test serves synthetic oracle responses to exercise media hashing, concurrent dispatch, export and offline scoring without a loaded model or accelerator.
