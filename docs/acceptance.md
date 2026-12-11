@@ -1,5 +1,7 @@
 # Multimodal deployment acceptance
 
+> **Maintained by PG.**
+
 Run the portable software tests first, then qualify the actual target card. Save the repository commit, runtime image digest, host OS and architecture, card and driver, CANN and TorchNPU or CUDA and Torch versions, and the checkpoint revision or artifact hashes. Repeat acceptance when one of those inputs changes. A passing matrix multiply shows the selected backend can execute an operator. Model qualification also requires image and video inference with reviewed outputs.
 
 | Change being evaluated | Baseline and candidate | Controls |

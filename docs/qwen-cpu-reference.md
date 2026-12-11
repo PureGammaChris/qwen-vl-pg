@@ -1,5 +1,7 @@
 # Public Qwen3-VL CPU reference
 
+> **Maintained by PG.**
+
 Qwen's public Qwen3-VL-2B-Instruct GGUF model answered four 256 × 256 synthetic Chinese document questions through this repository's OpenAI-compatible evaluation client. The x86-64 CPU run used llama.cpp and Qwen's matching vision projector. The two images in each pair shared the same prompt and layout. The invoice city or the requested table amount changed between images.
 
 | Fixture | Requested field | Expected | Model output |

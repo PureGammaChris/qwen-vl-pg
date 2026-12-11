@@ -1,5 +1,7 @@
 # Build a reviewed multimodal benchmark
 
+> **Maintained by PG.**
+
 `pg_dataset` ingests local, reviewed media and annotations and emits the existing `pg_eval` format. It runs on CPU, does not fetch source URLs, and keeps prompts and media separate from reference labels and provenance.
 
 ## Source review

@@ -1,5 +1,8 @@
 # MME Benchmark
 
+> **Maintained by PG.**
+> PG maintains this copy of the upstream documentation in this repository. Original authorship and attribution are retained.
+
 [MME](https://github.com/BradyFU/Awesome-Multimodal-Large-Language-Models/tree/Evaluation) is a comprehensive evaluation benchmark for multimodal large language models. It measures both perception and cognition abilities on a total of 14 subtasks, including existence, count, position, color, poster, celebrity, scene, landmark, artwork, OCR, commonsense reasoning, numerical calculation, text translation, and code reasoning.
 
 Qwen-VL-Chat achieves SOTAs on both perception and cognition evaluation.

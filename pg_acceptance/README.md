@@ -1,5 +1,7 @@
 # Paired Ascend and CUDA acceptance
 
+> **Maintained by PG.**
+
 Run the same checkpoint and evaluation on each target. Keep the source commit, weight identity, task order, asset bytes, gold, precision, decoding and frame count fixed. This compares a single engine across accelerators. Run LLaVA and Qwen separately.
 
 ## Prepare the evaluation

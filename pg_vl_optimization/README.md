@@ -1,5 +1,7 @@
 # Qwen3-VL quantization and response distillation
 
+> **Maintained by PG.**
+
 This workflow takes **Qwen3-VL-4B-Instruct BF16 → ModelSlim W8A8 → paired validation**, and separately **teacher answers → verified training examples → [Qwen3-VL LoRA](../pg_vl_training/)**. The repository includes CPU tests for data isolation, recipe provenance, output checks and regressions. Actual PTQ, memory savings, NPU latency and student quality require fresh runs on the intended hardware and checkpoints.
 
 ## Ascend W8A8 scope

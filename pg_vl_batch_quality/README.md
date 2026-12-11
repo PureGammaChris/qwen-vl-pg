@@ -1,5 +1,7 @@
 # Score Qwen image and video batches
 
+> **Maintained by PG.**
+
 The [batch runner](../pg_vl_batch/) executes a manifest and exports durable request states. This companion tool uses the separate references in [pg_eval](../pg_eval/) to report verified quality, operational failures and successful request latency. Preparation and scoring run offline with the standard library. The model may run on a separate host.
 
 ## Prepare an inference manifest

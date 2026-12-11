@@ -1,3 +1,6 @@
+> **Maintained by PG.**
+> PG maintains this copy of the upstream documentation in this repository. Original authorship and attribution are retained.
+
 <br>
 
 <p align="center">

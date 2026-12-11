@@ -1,5 +1,7 @@
 # Qwen3-VL image and text fine-tuning
 
+> **Maintained by PG.**
+
 This module adapts a dense Qwen3-VL Instruct checkpoint to a local visual
 question-answering task using supervised LoRA. The recommended starting point
 is [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct).

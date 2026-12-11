@@ -1,5 +1,8 @@
 # FAQ
 
+> **Maintained by PG.**
+> PG maintains this copy of the upstream documentation in this repository. Original authorship and attribution are retained.
+
 ## Installation & Environment
 
 #### Which version of transformers should I use?

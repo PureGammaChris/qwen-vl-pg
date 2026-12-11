@@ -1,5 +1,7 @@
 # Vision–language acceptance tests
 
+> **Maintained by PG.**
+
 This package provides reproducible smoke fixtures, strict scoring, paired model comparison, and reviewer calibration for the PureGamma LLaVA and Qwen-VL forks. The generated media contain shapes, synthetic invoice or table fields, and optional short color-order clips. Report results on these examples as synthetic smoke scores.
 
 ## Run the workflow

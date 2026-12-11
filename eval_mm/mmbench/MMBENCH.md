@@ -1,5 +1,8 @@
 # MMBench Evaluation
 
+> **Maintained by PG.**
+> PG maintains this copy of the upstream documentation in this repository. Original authorship and attribution are retained.
+
 ## Data
 
 ```bash

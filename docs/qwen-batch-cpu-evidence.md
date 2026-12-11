@@ -1,5 +1,7 @@
 # Durable batch CPU evidence
 
+> **Maintained by PG.**
+
 The batch CLI processed text and two synthetic Chinese invoice images through a real local model server. The server used the official Qwen3-VL-2B-Instruct Q4_K_M weights and Q8_0 vision projector on CPU. See the [pinned checkpoint, engine, and fixtures](qwen-cpu-reference.md).
 
 ## Interruption and recovery
