@@ -8,6 +8,7 @@
 | [LoRA 微调](pg_vl_training/README.md) | 数据隔离、仅监督回答、适配器和合并权重 |
 | [量化与回答蒸馏](pg_vl_optimization/README.md) | 训练集校准、候选 W8A8、教师回答核验、上线对照门槛 |
 | [OCR 与视觉评测](pg_eval/README.md) | 合成文档、表格和图像任务、确定性评分、双人评分一致性 |
+| [公开模型 CPU 实测](docs/qwen-cpu-reference.md) | 官方 Qwen3-VL-2B 权重实跑两组中文发票和表格样例 |
 | [验收方法](docs/acceptance.md) | 同权重迁移对照、任务切片、性能记录、上线与回滚 |
 
 已用 CPU 完成小型随机权重 Qwen3-VL 的 LoRA 更新、适配器校验和合并重载测试。升腾与 CUDA 实卡运行、真实中文文档准确率以及量化收益单独验收。
