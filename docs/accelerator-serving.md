@@ -43,7 +43,7 @@ python3 -m pg_qwenvl serve --backend ascend-a2 --devices 0 \
   --checkpoint-dir /srv/models/qwen3-vl-4b-merged --offline
 ```
 
-启动器使用 safetensors。密钥和本地权重路径无需写入仓库。它不会启用 `--trust-remote-code`。本地检查点需要可读的 `config.json`、匹配所选档位的模型类型与隐层维度，以及 safetensors 权重。单独的 LoRA adapter 需要先合并，Hugging Face 缓存中的相对符号链接需先物化到独立目录。
+启动器使用 safetensors。密钥和本地权重路径无需写入仓库。它不会启用 `--trust-remote-code`。本地检查点需要可读的 `config.json`、匹配所选档位的模型类型与隐层维度，处理器和分词文件，以及完整的 safetensors 权重。单独的 LoRA adapter 需要先合并，Hugging Face 缓存中的相对符号链接需先物化到独立目录。
 
 `--quantization ascend` 可用于本地 4B W8A8 候选权重。该开关需与量化产物和受支持硬件配套。用相同数据、模型谱系、处理器配置和上下文长度与 BF16 基线对照。通过硬件冒烟测试与精度门槛后再应用于实际流量。本项目未记录该组合的实机结果。
 
@@ -111,3 +111,4 @@ python3 -m unittest discover -s tests -p 'test_qwenvl*.py' -v
 - [vLLM Ascend 模型支持矩阵](https://docs.vllm.ai/projects/ascend/en/v0.30.0/user_guide/support_matrix/supported_models.html)
 - [vLLM v0.30.0 NVIDIA 镜像与构建产物](https://github.com/vllm-project/vllm/releases/tag/v0.30.0)
 - [vLLM v0.30.0 引擎参数](https://docs.vllm.ai/en/v0.30.0/configuration/engine_args/)
+- [vLLM 权限边界和生产安全设置](https://docs.vllm.ai/en/v0.30.0/usage/security/)

@@ -221,19 +221,63 @@ def verify_host(profile: Profile) -> None:
         verify_checkpoint(profile.checkpoint, profile.model)
 
 
-def verify_checkpoint(path: Path, model: str = DEFAULT_MODEL) -> None:
+def _load_checkpoint_json(path: Path) -> dict:
+    maximum = 8 * 1024 * 1024
     try:
-        with (path / "config.json").open("rb") as config:
-            model_config = json.loads(config.read(4 * 1024 * 1024))
+        with path.open("rb") as stream:
+            raw = stream.read(maximum + 1)
+        if len(raw) > maximum:
+            raise ValueError("oversized JSON")
+        parsed = json.loads(raw)
     except (OSError, ValueError) as error:
-        raise RuntimeError("local checkpoint lacks a readable config.json") from error
-    if not isinstance(model_config, dict) or model_config.get("model_type") != "qwen3_vl":
+        raise RuntimeError(f"local checkpoint lacks a readable {path.name}") from error
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"local checkpoint {path.name} must contain an object")
+    return parsed
+
+
+def verify_checkpoint(path: Path, model: str = DEFAULT_MODEL) -> None:
+    root = path.resolve()
+    if not root.is_dir():
+        raise RuntimeError("local checkpoint directory is missing")
+    for entry in root.rglob("*"):
+        if entry.is_symlink():
+            try:
+                valid = not entry.readlink().is_absolute() and entry.resolve(strict=True).is_relative_to(root)
+            except (OSError, RuntimeError):
+                valid = False
+            if not valid:
+                raise RuntimeError(f"materialize local checkpoint before mounting it: {entry.relative_to(root)}")
+    config = _load_checkpoint_json(root / "config.json")
+    if config.get("model_type") != "qwen3_vl":
         raise RuntimeError("local checkpoint must use dense model_type=qwen3_vl")
-    text = model_config.get("text_config")
+    text = config.get("text_config")
     if not isinstance(text, dict) or text.get("hidden_size") != HIDDEN_SIZES.get(model):
         raise RuntimeError(f"local checkpoint hidden size does not match {model}")
-    if not any(weight.is_file() for weight in path.glob("*.safetensors")):
-        raise RuntimeError("local checkpoint needs merged or sharded .safetensors weights")
+    _load_checkpoint_json(root / "preprocessor_config.json")
+
+    def file_present(filename: str) -> bool:
+        candidate = root / filename
+        return candidate.is_file() and candidate.stat().st_size > 0
+
+    if not (file_present("tokenizer.json") or (file_present("vocab.json") and file_present("merges.txt"))):
+        raise RuntimeError("local checkpoint lacks tokenizer files")
+
+    index = root / "model.safetensors.index.json"
+    weights = [p for p in root.glob("*.safetensors") if p.name != "adapter_model.safetensors"]
+    if index.is_file():
+        mapping = _load_checkpoint_json(index).get("weight_map")
+        if not isinstance(mapping, dict) or not mapping:
+            raise RuntimeError("local safetensors index lacks a populated weight_map")
+        for shard in mapping.values():
+            if (
+                not isinstance(shard, str) or Path(shard).name != shard
+                or not shard.endswith(".safetensors") or shard == "adapter_model.safetensors"
+                or not file_present(shard)
+            ):
+                raise RuntimeError("local checkpoint safetensors index references an invalid or missing shard")
+    elif not any(file_present(weight.name) for weight in weights):
+        raise RuntimeError("local checkpoint needs merged .safetensors weights")
 
 
 def probe(

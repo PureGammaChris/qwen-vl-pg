@@ -122,15 +122,46 @@ class DeployTests(unittest.TestCase):
             (path / "config.json").write_text(
                 '{"model_type":"qwen3_vl","text_config":{"hidden_size":2560}}', encoding="utf-8"
             )
+            with self.assertRaisesRegex(RuntimeError, "preprocessor"):
+                verify_checkpoint(path)
+            (path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "tokenizer"):
+                verify_checkpoint(path)
+            (path / "tokenizer.json").write_text("{}", encoding="utf-8")
+            (path / "adapter_model.safetensors").write_bytes(b"adapter")
             with self.assertRaisesRegex(RuntimeError, "safetensors"):
                 verify_checkpoint(path)
-            (path / "model.safetensors").touch()
+            (path / "model.safetensors").write_bytes(b"weight")
             verify_checkpoint(path)
             with self.assertRaisesRegex(RuntimeError, "hidden size"):
                 verify_checkpoint(path, MODELS[1])
             (path / "config.json").write_text('{"model_type":"qwen-vl"}', encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "model_type"):
                 verify_checkpoint(path)
+
+    def test_checkpoint_rejects_escaping_links_and_missing_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "model"
+            path.mkdir()
+            (path / "config.json").write_text(
+                '{"model_type":"qwen3_vl","text_config":{"hidden_size":2560}}', encoding="utf-8"
+            )
+            (path / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+            (path / "tokenizer.json").write_text("{}", encoding="utf-8")
+            target = Path(tmp) / "weights.safetensors"
+            target.write_bytes(b"weight")
+            shard = path / "weights.safetensors"
+            shard.symlink_to(target)
+            with self.assertRaisesRegex(RuntimeError, "materialize"):
+                verify_checkpoint(path)
+            shard.unlink()
+            (path / "model.safetensors.index.json").write_text(
+                '{"weight_map":{"model.w":"weights.safetensors"}}', encoding="utf-8"
+            )
+            with self.assertRaisesRegex(RuntimeError, "missing shard"):
+                verify_checkpoint(path)
+            shard.write_bytes(b"weight")
+            verify_checkpoint(path)
 
 
 class ProbeTests(unittest.TestCase):
