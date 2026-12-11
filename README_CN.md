@@ -4,6 +4,8 @@
 
 | 入口 | 内容 |
 | --- | --- |
+| [安装 Python 发行包](docs/python-package.md) | 服务、批处理和评测工具的版本化离线安装 |
+| [发行流程](docs/RELEASING.md) | 构建、校验与发布发行文件 |
 | [多模态批处理](pg_vl_batch/README.md) | 批量处理文本、图片和短视频，保存进度并按规则恢复 |
 | [批处理评测](pg_vl_batch_quality/README.md) | 独立参考答案、严格评分、完成率和分模态时延 |
 | [训练和评测数据准备](pg_dataset/README.md) | 按源分组切分，分开保存推理输入与参考答案 |

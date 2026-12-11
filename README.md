@@ -4,6 +4,8 @@
 
 | Start here | What it covers |
 | --- | --- |
+| [Install the Python package](docs/python-package.md) | Versioned wheel for the service, batch and evaluation tools |
+| [Release process](docs/RELEASING.md) | Build, verify and publish the versioned artifacts |
 | [Huawei Ascend quickstart](README_CN.md#在华为昇腾卡上运行) | Start vLLM Ascend on the target host and submit a visual request |
 | [Resumable batch processing](pg_vl_batch/README.md) | Text, local images and short video, bounded workers, durable progress and explicit retries |
 | [Batch quality reports](pg_vl_batch_quality/README.md) | Strict grading, independent reference labels, completion coverage and measured request latency |

@@ -9,7 +9,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import DEFAULT_BASE_URL, DEFAULT_MODEL
+from . import DEFAULT_BASE_URL, DEFAULT_MODEL, __version__
 from .client import Client, ClientError, Media
 from .deploy import IMAGES, MODELS, Profile, probe, run_container, verify_host
 from .qualification import qualify
@@ -70,6 +70,7 @@ def _profile(args) -> Profile:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"pg-qwenvl {__version__}")
     commands = parser.add_subparsers(required=True, dest="command")
 
     serve = commands.add_parser("serve", help="start a pinned accelerator container")
@@ -80,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true", help="print Docker argv without running it")
     mode.add_argument("--preflight-only", action="store_true", help="probe hardware then exit")
 
-    gate = commands.add_parser("qualify", help="run and record an owned accelerator deployment")
+    gate = commands.add_parser("qualify", help="record an accelerator deployment from a Git checkout")
     _profile_options(gate)
     gate.add_argument("--fixtures", type=Path, required=True, help="versioned fixture JSON manifest")
     gate.add_argument("--evidence-dir", type=Path, required=True, help="new directory for evidence.json")
@@ -134,8 +135,11 @@ def main(argv=None) -> int:
             args.cache.mkdir(parents=True, exist_ok=True)
             return run_container(command)
         if args.command == "qualify":
+            checkout = Path(__file__).resolve().parent.parent
+            if not (checkout / ".git").exists():
+                raise RuntimeError("qualification requires a Git checkout; run python -m pg_qwenvl from its root")
             record = qualify(
-                _profile(args), checkout=Path(__file__).resolve().parent.parent,
+                _profile(args), checkout=checkout,
                 fixtures=args.fixtures, evidence_dir=args.evidence_dir, cache=args.cache,
                 image=args.container_image, offline=args.offline,
                 startup_timeout=args.startup_timeout, request_timeout=args.request_timeout,

@@ -1,0 +1,5 @@
+exclude README.md
+include CHANGELOG.md
+include docs/python-package.md
+include LICENSE NOTICE
+prune tests
