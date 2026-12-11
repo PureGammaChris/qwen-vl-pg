@@ -1,3 +1,22 @@
+# Qwen-VL PG
+
+This fork adds a modern Qwen3-VL engineering workflow alongside the original Qwen-VL project. Model weights and upstream research remain attributed to Qwen. The same client can use an Ascend deployment or a separate NVIDIA CUDA deployment.
+
+| Start here | What it covers |
+| --- | --- |
+| [Accelerator serving](docs/accelerator-serving.md) | vLLM Ascend A2/A3 and NVIDIA CUDA profiles, strict device preflight, text, local images, and short video |
+| [Auditable LoRA fine-tuning](pg_vl_training/README.md) | Source-group and image leakage checks, response-only loss, adapter and merged safetensors provenance |
+| [Quantization and response distillation](pg_vl_optimization/README.md) | Train-only calibration, candidate Ascend W8A8 recipe, verified teacher outputs, paired acceptance gate |
+| [Reproducible evaluation](pg_eval/README.md) | Synthetic OCR, tables, image reasoning and grounding, deterministic grading and human review diagnostics |
+| [Deployment acceptance guide](docs/acceptance.md) | What to measure on each device, how to compare changes, and how to qualify a release |
+| [LLaVA companion fork](https://github.com/PureGammaChris/llava-pg) | LLaVA reference inference and scanned PDF intake |
+
+**Validation status** — CPU tests exercise a tiny random-weight Qwen3-VL LoRA update, adapter integrity, merge and reload. Service tests use launcher plans and a local test endpoint. Accelerator model runs, W8A8 quality and performance, and real Chinese OCR results require separate measurement.
+
+To reproduce software checks after installing the documented dependencies, run `bash scripts/check-pg-qwen-vl.sh`. Set `PG_VL_TINY_TRAIN=1` to include the tiny CPU model test.
+
+---
+
 <p align="left">
         <a href="README_CN.md">中文</a>&nbsp ｜ &nbspEnglish&nbsp&nbsp ｜ &nbsp<a href="README_JA.md">日本語</a>&nbsp｜ &nbsp<a href="README_KO.md">한국어</a>&nbsp
 </p>

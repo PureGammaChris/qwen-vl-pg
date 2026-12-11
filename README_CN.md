@@ -1,3 +1,19 @@
+# Qwen-VL PG 多模态工程
+
+本 fork 在保留上游 Qwen-VL 的基础上，新增 Qwen3-VL 的推理服务、训练和评测流程。基础模型与公开权重归原上游项目。华为昇腾使用 CANN 与 vLLM Ascend，英伟达使用单独的 CUDA 环境。
+
+| 入口 | 内容 |
+| --- | --- |
+| [双硬件部署](docs/accelerator-serving.md) | Ascend A2/A3、NVIDIA CUDA、设备检查、文图和短视频推理 |
+| [LoRA 微调](pg_vl_training/README.md) | 数据隔离、仅监督回答、适配器和合并权重 |
+| [量化与回答蒸馏](pg_vl_optimization/README.md) | 训练集校准、候选 W8A8、教师回答核验、上线对照门槛 |
+| [OCR 与视觉评测](pg_eval/README.md) | 合成文档、表格和图像任务、确定性评分、双人评分一致性 |
+| [验收方法](docs/acceptance.md) | 同权重迁移对照、任务切片、性能记录、上线与回滚 |
+
+已用 CPU 完成小型随机权重 Qwen3-VL 的 LoRA 更新、适配器校验和合并重载测试。升腾与 CUDA 实卡运行、真实中文文档准确率以及量化收益单独验收。
+
+---
+
 <p align="left">
         中文</a>&nbsp ｜ &nbsp<a href="README.md">English</a>&nbsp&nbsp ｜ &nbsp<a href="README_JA.md">日本語</a>&nbsp｜ &nbsp<a href="README_KO.md">한국어</a>&nbsp
 </p>
