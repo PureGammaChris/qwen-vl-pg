@@ -65,6 +65,28 @@ def adapter_artifact(root):
     return hash_files(paths, root)
 
 
+def verified_training_pair(model, adapter):
+    adapter = Path(adapter).resolve(strict=True)
+    report = _parse((adapter / "training_report.json").read_text(encoding="utf-8"))
+    if (not isinstance(report, dict) or report.get("schema_version") != 1
+            or report.get("adapter") != adapter_artifact(adapter)):
+        raise ValueError("adapter config or weights do not match the training report")
+    base, base_report = base_artifact(model)
+    if base_report != report.get("base"):
+        raise ValueError("base snapshot does not match the training report")
+    return base, adapter, report
+
+
+def verified_merged(path, report):
+    checkpoint, identity = base_artifact(path)
+    receipt = _parse((checkpoint / "merge_receipt.json").read_text(encoding="utf-8"))
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1
+            or receipt.get("base") != report["base"] or receipt.get("adapter") != report["adapter"]
+            or receipt.get("merged") != identity):
+        raise ValueError("merged checkpoint or lineage does not match the merge receipt")
+    return checkpoint, identity
+
+
 @contextmanager
 def new_directory(path):
     path = Path(path).absolute()

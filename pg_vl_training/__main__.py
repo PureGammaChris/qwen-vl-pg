@@ -1,17 +1,22 @@
 """Auditable single-device Qwen3-VL image/text LoRA SFT."""
 
 import argparse
+import gc
 from importlib.metadata import version
 import json
 import math
 import os
 from pathlib import Path
 import random
+from types import SimpleNamespace
 import sys
 import time
 
-from .artifact import adapter_artifact, base_artifact, new_directory, write_json
+from .artifact import (
+    adapter_artifact, base_artifact, new_directory, verified_merged, verified_training_pair, write_json,
+)
 from .data import audit
+from .evaluation import compare, score_model, subset_digest, summarize
 from .runtime import IGNORE, attach_adapter, encode, loss_sum, prepare_device, runtime_versions
 
 PINNED_TRANSFORMERS = "4.57.6"
@@ -56,6 +61,24 @@ def _processor(processor_class, root, image_tokens=None):
             "longest_edge": image_tokens * patch_area,
         }
     return processor
+
+
+def _check_model_inputs(model, processor, max_tokens):
+    vision = model.config.vision_config
+    image_processor = processor.image_processor
+    if (image_processor.patch_size, image_processor.temporal_patch_size, image_processor.merge_size,
+            processor.image_token_id) != (vision.patch_size, vision.temporal_patch_size,
+                                           vision.spatial_merge_size, model.config.image_token_id):
+        raise ValueError("checkpoint and image processor disagree on image tokens or patch layout")
+    if max_tokens > model.config.text_config.max_position_embeddings:
+        raise ValueError("--max-tokens exceeds the model's positional capacity")
+
+
+def _move_model(model, device):
+    model.to(device)
+    if any(parameter.device != device for parameter in model.parameters()):
+        raise RuntimeError("model parameters did not move to the requested backend")
+    return model
 
 
 def _sample(torch, device, dtype, processor, args, root, row):
@@ -105,18 +128,9 @@ def train(args):
         rng = random.Random(args.seed)
         processor = _processor(processor_class, base, args.max_image_tokens)
         base_model = _load_model(model_class, base, dtype)
-        vision = base_model.config.vision_config
-        image_processor = processor.image_processor
-        if (image_processor.patch_size, image_processor.temporal_patch_size, image_processor.merge_size,
-                processor.image_token_id) != (vision.patch_size, vision.temporal_patch_size,
-                                               vision.spatial_merge_size, base_model.config.image_token_id):
-            raise ValueError("checkpoint and image processor disagree on image tokens or patch layout")
-        if args.max_tokens > base_model.config.text_config.max_position_embeddings:
-            raise ValueError("--max-tokens exceeds the model's positional capacity")
+        _check_model_inputs(base_model, processor, args.max_tokens)
         model, parameters, targets = attach_adapter(base_model, peft, torch, args.rank, args.alpha)
-        model.to(device)
-        if any(parameter.device != device for parameter in model.parameters()):
-            raise RuntimeError("model parameters did not move to the requested backend")
+        _move_model(model, device)
         opt = torch.optim.AdamW(parameters, lr=args.lr, foreach=False, fused=False)
         steps, summaries = 0, []
         for epoch in range(args.epochs):
@@ -181,13 +195,8 @@ def train(args):
 
 
 def merge(args):
-    adapter_root = args.adapter.resolve(strict=True)
-    report = json.loads((adapter_root / "training_report.json").read_text(encoding="utf-8"))
-    if report.get("schema_version") != 1 or report["adapter"] != adapter_artifact(adapter_root):
-        raise ValueError("adapter config or weights do not match the training report")
-    base, base_report = base_artifact(args.model)
-    if base_report != report["base"]:
-        raise ValueError("base snapshot does not match the training report")
+    base, adapter_root, report = verified_training_pair(args.model, args.adapter)
+    base_report = report["base"]
     with new_directory(args.output) as stage:
         _, device, dtype, peft, processor_class, model_class = _stack(args.device, args.dtype)
         model = _load_model(model_class, base, dtype).to(device)
@@ -203,6 +212,76 @@ def merge(args):
         # This receipt is kept out of the model's hashed control-file set.
         write_json(stage / "merge_receipt.json", receipt)
     return receipt
+
+
+def evaluate(args):
+    if os.environ.get("WORLD_SIZE", "1") != "1":
+        raise ValueError("evaluation uses exactly one device")
+    root = args.image_root.resolve(strict=True)
+    rows, dataset = audit(args.manifest, root)
+    selected = sorted((row for row in rows if row.split == args.split), key=lambda row: row.id)
+    if not selected:
+        raise ValueError(f"manifest has no {args.split} rows")
+    with new_directory(args.output) as stage:
+        base, adapter, run = verified_training_pair(args.model, args.adapter)
+        if dataset != run.get("dataset"):
+            raise ValueError("dataset differs from the audited training manifest")
+        merged, merged_id = verified_merged(args.merged, run) if args.merged else (None, None)
+        settings = run["hyperparameters"]
+        max_tokens = settings["max_tokens"]
+        image_tokens = settings["max_image_tokens"]
+        if (type(max_tokens) is not int or type(image_tokens) is not int
+                or not 32 <= max_tokens <= 8192 or not 4 <= image_tokens <= 1536
+                or image_tokens + 4 >= max_tokens):
+            raise ValueError("training report has invalid sequence or image token limits")
+        options = SimpleNamespace(max_tokens=max_tokens, max_image_tokens=image_tokens)
+        torch, device, dtype, peft, processor_class, model_class = _stack(args.device, args.dtype)
+        processor = _processor(processor_class, base, image_tokens)
+        generation_budget = None if args.nll_only else args.max_new_tokens
+
+        def score(model):
+            return score_model(
+                torch, model, selected, lambda row: _sample(torch, device, dtype, processor, options, root, row),
+                processor, generation_budget, max_tokens,
+            )
+
+        base_model = _load_model(model_class, base, dtype)
+        _check_model_inputs(base_model, processor, max_tokens)
+        _move_model(base_model, device)
+        baseline = score(base_model)
+        active = peft.PeftModel.from_pretrained(base_model, adapter, local_files_only=True)
+        _move_model(active, device)
+        trained = score(active)
+        report = {
+            "schema_version": 1,
+            "method": "pg-vl-paired-heldout-v1",
+            "split": args.split,
+            "dataset": dataset,
+            "holdout_sha256": subset_digest(selected),
+            "device": str(device),
+            "dtype": args.dtype,
+            "runtime": runtime_versions(),
+            "max_image_tokens": image_tokens,
+            "max_tokens": max_tokens,
+            "greedy_max_new_tokens": generation_budget,
+            "artifacts": {"base": run["base"], "adapter": run["adapter"]},
+            "results": {"base": summarize(baseline), "adapter": summarize(trained)},
+            "paired": {"adapter_minus_base": compare(baseline, trained)},
+        }
+        if merged is not None:
+            del active, base_model
+            gc.collect()
+            release = getattr(getattr(torch, device.type, None), "empty_cache", None)
+            if release is not None:
+                release()
+            model = _load_model(model_class, merged, dtype)
+            _check_model_inputs(model, processor, max_tokens)
+            merged_rows = score(_move_model(model, device))
+            report["artifacts"]["merged"] = merged_id
+            report["results"]["merged"] = summarize(merged_rows)
+            report["paired"]["merged_minus_adapter"] = compare(trained, merged_rows)
+        write_json(stage / "evaluation_report.json", report)
+    return report
 
 
 def _bounded(low, high):
@@ -252,6 +331,16 @@ def main(argv=None):
     fuse.add_argument("--model", type=Path, required=True)
     fuse.add_argument("--adapter", type=Path, required=True)
     fuse.add_argument("--output", type=Path, required=True)
+    score = sub.add_parser("evaluate", help="compare exact base, adapter and merged artifacts on a fixed split")
+    _backend(score)
+    _data(score)
+    score.add_argument("--model", type=Path, required=True)
+    score.add_argument("--adapter", type=Path, required=True)
+    score.add_argument("--merged", type=Path)
+    score.add_argument("--split", required=True, choices=("dev", "test"))
+    score.add_argument("--output", type=Path, required=True)
+    score.add_argument("--max-new-tokens", type=_bounded(1, 1024), default=128)
+    score.add_argument("--nll-only", action="store_true", help="skip greedy generation")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "audit":
@@ -261,8 +350,10 @@ def main(argv=None):
             result = {"device": str(device), "dtype": args.dtype, "runtime": runtime_versions(), "probe": "passed"}
         elif args.cmd == "train":
             result = train(args)
-        else:
+        elif args.cmd == "merge":
             result = merge(args)
+        else:
+            result = evaluate(args)
         print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False))
         return 0
     except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:

@@ -132,6 +132,44 @@ small rounding differences. Keep the original checkpoint and adapter for
 rollback. Compare Ascend and CUDA with the same frozen set, decoding
 parameters and image limits, since kernels and numerical results can vary.
 
+## Compare a fixed held-out split
+
+Include `dev` and optionally `test` records in the manifest before training.
+Keep their group IDs and media outside the training groups. Use `dev` to
+choose settings, then run `test` once the adapter and decoding policy are
+fixed. The command requires the audited training manifest fingerprint and
+rejects changed rows or decoded images. It verifies the base and adapter
+hashes and, when `--merged` is supplied, its full checkpoint hash and lineage.
+
+```bash
+python -m pg_vl_training evaluate \
+  --manifest /data/sft.jsonl --image-root /data --split dev \
+  --model /models/qwen3-vl-4b --adapter /artifacts/qwen3-vl-ocr-lora \
+  --merged /artifacts/qwen3-vl-ocr-merged \
+  --device npu:0 --dtype bfloat16 --max-new-tokens 128 \
+  --output /artifacts/qwen3-vl-ocr-dev-comparison
+```
+
+Each variant receives the same images, chat template, image token limits,
+and ordered set of held-out rows. In addition to token-weighted response
+NLL, the runner generates greedily from the user prompt and image with the
+gold answer excluded from its inputs. It reports normalized exact match,
+character error rate, and truncation counts. For rows labeled with a JSON
+object it also reports JSON validity, whole-object exact match and
+top-level field accuracy. Character metrics use Unicode NFC and strip
+outer whitespace. JSON keys can be reordered and JSON value types are
+preserved. Text and image paths are kept out of `evaluation_report.json`.
+
+Lower NLL and CER are favorable. Positive changes in text exact match are
+favorable. Group win counts and exact-match regressions describe the same
+paired rows and should be interpreted with their sample counts. A generation
+that hits the token cap is retained in scoring. Repeat with a documented
+budget if that cap is a poor fit for the target output. For a quick training
+diagnostic use `--nll-only`, which omits all generation metrics. This study
+holds preprocessing constant to isolate checkpoint behavior. Run the
+deployment smoke check and service benchmark separately to validate the
+processor, runtime, resource use and accuracy in production.
+
 ## Reproducible CPU integration
 
 ```bash
@@ -143,8 +181,8 @@ PG_VL_TINY_TRAIN=1 python -m unittest discover -s pg_vl_training/tests -v
 The offline test constructs tiny random Qwen3-VL weights and a stock processor.
 It checks the response-only loss against the upstream model's label loss,
 runs a real optimizer update, merges and reloads safetensors, verifies that
-logits change and vision weights remain unchanged, and rejects a modified
-adapter. Ascend/CUDA FP32/BF16 operator coverage, full 4B/8B memory sizing,
+logits change and vision weights remain unchanged, evaluates the same holdout
+with all three artifacts, and rejects a modified dataset or adapter. Ascend/CUDA FP32/BF16 operator coverage, full 4B/8B memory sizing,
 application accuracy, distributed training, QLoRA, and video training need
 separate validation or implementation. The pathways in this module make no
 claim of accelerator hardware results, multi-card training, or production

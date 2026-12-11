@@ -31,8 +31,12 @@ def _object(pairs):
     return result
 
 
+def _invalid_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
 def _parse(text):
-    return json.loads(text, object_pairs_hook=_object)
+    return json.loads(text, object_pairs_hook=_object, parse_constant=_invalid_constant)
 
 
 def _text(value, field, limit):

@@ -227,6 +227,37 @@ class TinyQwenTests(DatasetFixture):
         for name, parameter in changed.named_parameters():
             if name.startswith("model.visual"):
                 self.assertTrue(torch.equal(parameter, model.state_dict()[name]), name)
+        evaluation = self.root / "evaluation"
+        score_args = [
+            "evaluate", "--device", "cpu", "--dtype", "float32", "--model", str(base),
+            "--adapter", str(adapter), "--merged", str(merged_dir), "--manifest", str(self.manifest),
+            "--image-root", str(self.root), "--split", "dev", "--max-new-tokens", "3", "--output", str(evaluation),
+        ]
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+            status = main(score_args)
+        self.assertEqual(status, 0, errors.getvalue())
+        metrics = json.loads((evaluation / "evaluation_report.json").read_text())
+        self.assertEqual(metrics["artifacts"]["adapter"], report["adapter"])
+        self.assertEqual(metrics["split"], "dev")
+        self.assertEqual(metrics["greedy_max_new_tokens"], 3)
+        self.assertEqual(set(metrics["results"]), {"base", "adapter", "merged"})
+        for item in metrics["results"].values():
+            self.assertEqual(item["rows"], 1)
+            self.assertEqual(item["response_supervised_tokens"], 2)
+            self.assertLessEqual(item["generation"]["generated_tokens"], 3)
+        self.assertAlmostEqual(metrics["results"]["adapter"]["response_nll_per_token"],
+                               report["epochs"][0]["dev_response_nll"], places=6)
+        self.assertAlmostEqual(metrics["paired"]["merged_minus_adapter"]["response_nll_candidate_minus_reference"],
+                               0.0, places=5)
+
+        changed_eval = self.root / "changed-evaluation"
+        write_rows(self.manifest, [train_sample, row("b", "g2", "dev", "b.png", response="42")])
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+            status = main([*score_args[:-1], str(changed_eval)])
+        self.assertEqual(status, 2)
+        self.assertIn("dataset differs from the audited training manifest", errors.getvalue())
+        self.assertFalse(changed_eval.exists())
+
         weights = adapter / "adapter_model.safetensors"
         with weights.open("ab") as corrupt:
             corrupt.write(b"tampered")
