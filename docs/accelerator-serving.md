@@ -87,6 +87,40 @@ python3 -m pg_qwenvl smoke --video ./color-transition.mp4 \
 
 冒烟检查包含文字、两张反色单图和双图顺序，选传视频标签时增加时间顺序检查。检查失败时返回非零。冒烟分数只说明接入是否通过这些小样本，不应作为业务精度。在目标卡上保存容器摘要、驱动固件版本、权重修订、设备预检 JSON、冒烟输出以及业务评测，无卡 CI 的单元测试不能替代实机记录。
 
+## 生成实机验收证据
+
+`qualify` 从当前 Git 提交复制推理代码，用 Docker 创建独立容器并分配随机回环端口。它确认模型列表仅包含所选模型，确认未认证请求被拒绝，并在每次推理后核对响应的模型 ID。设备预检来自同一容器。工具只停止和删除本次创建、标签匹配的容器。
+
+准备使用权利清晰的本地图片和 MP4。验收文件至少各包含一个纯文本、单独图片和单独视频任务，每类使用不同的提示词。文件路径相对于清单目录。用简短、确定可核验的答案，并提交至少一组改变画面仍使用相同提示词的对照样本来检验模型是否依赖媒体输入。示例中的标签应替换成实际画面的人工标注。
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {"id":"text-add","prompt":"Return only the sum of 24 and 18.","expected":"42","media":[]},
+    {"id":"receipt-total","prompt":"Enter only the receipt total, without a currency symbol.","expected":"367.50","media":[{"kind":"image","path":"receipt.png"}]},
+    {"id":"clip-event-order","prompt":"Name the two actions shown in chronological order.","expected":"door opens then light turns on","media":[{"kind":"video","path":"event-order.mp4"}]}
+  ]
+}
+```
+
+```bash
+# 将 MODEL_REVISION 设置为官方权重仓的完整提交号。
+python3 -m pg_qwenvl qualify --backend ascend-a2 --devices 0 \
+  --revision "$MODEL_REVISION" --fixtures /srv/pg-vl/qualification/cases.json \
+  --evidence-dir /var/tmp/pg-qwenvl-ascend-evidence
+
+python3 -m pg_qwenvl qualify --backend cuda --devices 0 \
+  --revision "$MODEL_REVISION" --fixtures /srv/pg-vl/qualification/cases.json \
+  --evidence-dir /var/tmp/pg-qwenvl-cuda-evidence
+```
+
+可以用 `--checkpoint-dir` 替代远程修订号。工具会在运行前后对检查点做流式文件哈希，大权重需要预留额外的磁盘读取时间。建议使用已预拉取的官方镜像摘要，并通过 `--container-image` 指定。镜像缓存未命中时，下载时间计入 `--startup-timeout`，默认 900 秒。每条推理请求默认超时 120 秒。验收目录必须为新目录，报告会写入 `evidence.json`。遇到宿主机或后端错误时报告保存失败阶段。清理失败会让验收失败，并给出可核对的容器标识。
+
+默认报告保存 Git 提交、模型修订或权重清单哈希、容器镜像 ID 和可见分发摘要、设备预检、用例及媒体哈希、逐条核验结果和延迟。客户端发送的是按哈希记录的临时媒体副本。报告默认省略输入提示词、源文件路径、答案和密钥。只有在受控目录下需排查具体回答时才加 `--retain-text`。此文件是受信操作环境产生的验收记录，仍需独立复核，无法替代硬件远程证明或业务评测。
+
+单卡冒烟成功后，再使用 [项目评测工具](../pg_eval/README.md) 产出 OCR、表格、视觉与时间顺序的独立结果。在两套硬件分别验收时，应使用完全相同的权重修订和媒体清单。请将实机验收和留出集结果分开保存。
+
 ## 资源设置与上线边界
 
 - 默认 8192 上下文、4 并发序列、4 张图、1 个视频，视频默认以 12 帧为采样目标。启动器支持降低图片数量、视频数量、上下文和并发。用 4B 单卡基线先跑文档与视频，再根据上下文和显存调整。

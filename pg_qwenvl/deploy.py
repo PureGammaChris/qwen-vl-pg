@@ -60,7 +60,7 @@ class Profile:
             raise ValueError("unknown hardware backend")
         if self.model not in MODELS:
             raise ValueError(f"choose one of: {', '.join(MODELS)}")
-        if self.revision and not re.fullmatch(r"[0-9a-f]{40}", self.revision):
+        if self.revision is not None and not re.fullmatch(r"[0-9a-f]{40}", self.revision):
             raise ValueError("revision must be an immutable 40-character Git SHA")
         if self.checkpoint is not None and self.revision:
             raise ValueError("a local checkpoint and a remote revision are mutually exclusive")
@@ -148,6 +148,7 @@ class Profile:
         image: str | None = None,
         offline: bool = False,
         preflight_only: bool = False,
+        qualification_id: str | None = None,
     ) -> list[str]:
         if not 1 <= port <= 65535:
             raise ValueError("port must be between 1 and 65535")
@@ -155,9 +156,18 @@ class Profile:
             raise ValueError("invalid container name")
         if image is not None and (not image or image.startswith("-") or any(c.isspace() for c in image)):
             raise ValueError("invalid container image")
-        argv = ["docker", "run", "--rm", "--init", "--name", name, "--shm-size", "2g"]
+        if qualification_id is not None:
+            if preflight_only or not re.fullmatch(r"[a-f0-9]{32}", qualification_id):
+                raise ValueError("invalid managed qualification container")
+            argv = [
+                "docker", "create", "--label", f"org.puregammachris.qwenvl.qualification={qualification_id}",
+            ]
+        else:
+            argv = ["docker", "run", "--rm"]
+        argv += ["--init", "--name", name, "--shm-size", "2g"]
         if not preflight_only:
-            argv += ["-p", f"127.0.0.1:{port}:8000"]
+            binding = "127.0.0.1::8000" if qualification_id else f"127.0.0.1:{port}:8000"
+            argv += ["-p", binding]
         argv += [
             "-v", _mount(checkout / "pg_qwenvl", CONTAINER_CODE + "/pg_qwenvl", readonly=True),
             "-v", _mount(cache, "/root/.cache"),

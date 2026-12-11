@@ -12,6 +12,7 @@ from pathlib import Path
 from . import DEFAULT_BASE_URL, DEFAULT_MODEL
 from .client import Client, ClientError, Media
 from .deploy import IMAGES, MODELS, Profile, probe, run_container, verify_host
+from .qualification import qualify
 from .smoke import run as run_smoke
 
 
@@ -35,34 +36,57 @@ def _client_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--timeout", type=float, default=90.0)
 
 
+def _profile_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--backend", choices=IMAGES, required=True)
+    parser.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
+    weights = parser.add_mutually_exclusive_group()
+    weights.add_argument("--revision", help="40-character model repository commit SHA")
+    weights.add_argument("--checkpoint-dir", type=Path, help="local merged Qwen3-VL weights")
+    parser.add_argument("--quantization", choices=("ascend",), help="candidate local 4B Ascend W8A8 path")
+    parser.add_argument("--devices", type=_device_ids, default=(0,), help="host indices such as 0 or 0,1")
+    parser.add_argument("--a3-device-nodes", type=_device_ids, help="A3 physical device nodes, default 0,1")
+    parser.add_argument("--context", type=int, default=8192)
+    parser.add_argument("--max-seqs", type=int, default=4)
+    parser.add_argument("--images", type=int, default=4)
+    parser.add_argument("--videos", type=int, default=1)
+    parser.add_argument("--video-frames", type=int, default=12)
+    parser.add_argument("--memory-fraction", type=float, default=0.82)
+    parser.add_argument("--graphs", action="store_true", help="allow the engine's device graph optimizations")
+    parser.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "pg-qwenvl")
+    parser.add_argument("--container-image", help="matching registry mirror or immutable digest")
+    parser.add_argument("--offline", action="store_true", help="load from local Hugging Face cache/checkpoint")
+
+
+def _profile(args) -> Profile:
+    return Profile(
+        backend=args.backend, model=args.model, revision=args.revision,
+        checkpoint=args.checkpoint_dir, quantization=args.quantization,
+        devices=args.devices, a3_device_nodes=args.a3_device_nodes,
+        context=args.context, max_seqs=args.max_seqs, images=args.images,
+        videos=args.videos, video_frames=args.video_frames,
+        memory_fraction=args.memory_fraction, graphs=args.graphs,
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
 
     serve = commands.add_parser("serve", help="start a pinned accelerator container")
-    serve.add_argument("--backend", choices=IMAGES, required=True)
-    serve.add_argument("--model", choices=MODELS, default=DEFAULT_MODEL)
-    weights = serve.add_mutually_exclusive_group()
-    weights.add_argument("--revision", help="40-character model repository commit SHA")
-    weights.add_argument("--checkpoint-dir", type=Path, help="local merged Qwen3-VL weights")
-    serve.add_argument("--quantization", choices=("ascend",), help="candidate local 4B Ascend W8A8 path")
-    serve.add_argument("--devices", type=_device_ids, default=(0,), help="host indices such as 0 or 0,1")
-    serve.add_argument("--a3-device-nodes", type=_device_ids, help="A3 physical device nodes, default 0,1")
+    _profile_options(serve)
     serve.add_argument("--port", type=int, default=8000, help="host loopback port")
-    serve.add_argument("--context", type=int, default=8192)
-    serve.add_argument("--max-seqs", type=int, default=4)
-    serve.add_argument("--images", type=int, default=4)
-    serve.add_argument("--videos", type=int, default=1)
-    serve.add_argument("--video-frames", type=int, default=12)
-    serve.add_argument("--memory-fraction", type=float, default=0.82)
-    serve.add_argument("--graphs", action="store_true", help="allow the engine's device graph optimizations")
     serve.add_argument("--name", default="pg-qwenvl")
-    serve.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "pg-qwenvl")
-    serve.add_argument("--container-image", help="matching registry mirror or immutable digest")
-    serve.add_argument("--offline", action="store_true", help="load from local Hugging Face cache/checkpoint")
     mode = serve.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print Docker argv without running it")
     mode.add_argument("--preflight-only", action="store_true", help="probe hardware then exit")
+
+    gate = commands.add_parser("qualify", help="run and record an owned accelerator deployment")
+    _profile_options(gate)
+    gate.add_argument("--fixtures", type=Path, required=True, help="versioned fixture JSON manifest")
+    gate.add_argument("--evidence-dir", type=Path, required=True, help="new directory for evidence.json")
+    gate.add_argument("--startup-timeout", type=float, default=900.0)
+    gate.add_argument("--request-timeout", type=float, default=120.0)
+    gate.add_argument("--retain-text", action="store_true", help="retain private model answers and exact references")
 
     infer = commands.add_parser("infer", help="send text or local image/video inputs as a chat request")
     _client_options(infer)
@@ -94,14 +118,7 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.command == "serve":
-            profile = Profile(
-                backend=args.backend, model=args.model, revision=args.revision,
-                checkpoint=args.checkpoint_dir, quantization=args.quantization,
-                devices=args.devices, a3_device_nodes=args.a3_device_nodes,
-                context=args.context, max_seqs=args.max_seqs,
-                images=args.images, videos=args.videos, video_frames=args.video_frames,
-                memory_fraction=args.memory_fraction, graphs=args.graphs,
-            )
+            profile = _profile(args)
             command = profile.docker_argv(
                 checkout=Path(__file__).resolve().parent.parent,
                 cache=args.cache, name=args.name, port=args.port, image=args.container_image,
@@ -113,6 +130,16 @@ def main(argv=None) -> int:
             verify_host(profile)
             args.cache.mkdir(parents=True, exist_ok=True)
             return run_container(command)
+        if args.command == "qualify":
+            record = qualify(
+                _profile(args), checkout=Path(__file__).resolve().parent.parent,
+                fixtures=args.fixtures, evidence_dir=args.evidence_dir, cache=args.cache,
+                image=args.container_image, offline=args.offline,
+                startup_timeout=args.startup_timeout, request_timeout=args.request_timeout,
+                retain_text=args.retain_text,
+            )
+            _as_json({"ok": record["ok"], "evidence": str(args.evidence_dir / "evidence.json")})
+            return 0 if record["ok"] else 1
         if args.command == "_inside":
             details = probe(args.backend, args.device_count, args.checkpoint, args.model)
             command = args.engine[1:] if args.engine[:1] == ["--"] else args.engine

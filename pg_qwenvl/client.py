@@ -32,6 +32,12 @@ class ClientError(RuntimeError):
     """The request failed to reach a usable model response."""
 
 
+class HttpStatusError(ClientError):
+    def __init__(self, status_code: int, route: str):
+        self.status_code = status_code
+        super().__init__(f"model API returned HTTP {status_code} at {route}")
+
+
 class _NoRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -103,6 +109,7 @@ class Client:
         model: str = DEFAULT_MODEL,
         timeout: float = 90.0,
         api_key: str | None = None,
+        require_reported_model: bool = False,
     ):
         self.base_url = _validated_url(base_url)
         if not isinstance(model, str) or not model.strip() or len(model) > 256:
@@ -110,6 +117,7 @@ class Client:
         if not math.isfinite(timeout) or not 0 < timeout <= 900:
             raise ValueError("timeout must be between 0 and 900 seconds")
         self.model = model
+        self.require_reported_model = require_reported_model
         self.timeout = timeout
         self.api_key = os.getenv("OPENAI_API_KEY") if api_key is None else api_key
         loopback = urlsplit(self.base_url).hostname in {"localhost", "127.0.0.1", "::1"}
@@ -165,6 +173,8 @@ class Client:
             raise ClientError("model returned no text")
         usage = payload.get("usage")
         response_model = payload.get("model")
+        if self.require_reported_model and response_model != self.model:
+            raise ClientError("chat response does not report the requested model ID")
         return {
             "text": output,
             "model": response_model if isinstance(response_model, str) else self.model,
@@ -187,7 +197,7 @@ class Client:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as error:
             error.close()
-            raise ClientError(f"model API returned HTTP {error.code} at {route}") from error
+            raise HttpStatusError(error.code, route) from error
         except (URLError, OSError, TimeoutError) as error:
             raise ClientError(f"could not complete model API request at {route}") from error
         if len(raw) > MAX_RESPONSE_BYTES:
