@@ -18,8 +18,12 @@ jobs:
       - name: Ensure FFmpeg is available for native MP4 fixtures
         run: |
           if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
+            python -m pip install --only-binary=:all: --no-deps imageio-ffmpeg==0.6.0
+            mkdir -p "$RUNNER_TEMP/pg-ffmpeg"
+            binary=$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+            ln -s "$binary" "$RUNNER_TEMP/pg-ffmpeg/ffmpeg"
+            "$RUNNER_TEMP/pg-ffmpeg/ffmpeg" -hide_banner -version
+            echo "$RUNNER_TEMP/pg-ffmpeg" >> "$GITHUB_PATH"
           fi
       - name: Install matching CPU Torch and torchvision
         run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchvision==0.23.0
