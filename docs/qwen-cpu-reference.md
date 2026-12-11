@@ -11,6 +11,8 @@ Qwen's public Qwen3-VL-2B-Instruct GGUF model answered four 256 × 256 synthetic
 
 The verifier scored 4/4 correct, 4/4 parseable and 2/2 groups with both answers correct. No requests failed. This run covers easy generated documents on the public 2B checkpoint. Ascend and CUDA serving, the 4B and 8B models, W8A8, video, and production OCR quality require separate evidence.
 
+See the [durable batch CPU evidence](qwen-batch-cpu-evidence.md) for a separate process-interruption and recovery run using this model server.
+
 ## Reproduce
 
 Start in the repository root on x86-64 Linux. Use Python 3.10 or newer with Pillow 13.0.0, the regular Noto Sans CJK font collection with Simplified Chinese face index 2, and a new working directory. The run used an AMD EPYC 9V74 host with four llama.cpp threads and one inference slot.
