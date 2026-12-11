@@ -1,3 +1,11 @@
+# Qwen-VL PG
+
+**PG がメンテナンスしています。** Qwen3-VL のバッチ推論、データ作成、評価を提供します。主なアクセラレータ構成は Huawei Ascend Atlas A2/A3、CANN、vLLM Ascend です。モデル、重み、研究のクレジットは上流の Qwen プロジェクトに帰属します。
+
+[Huawei Ascend の実行手順](README_CN.md#在华为昇腾卡上运行)
+
+---
+
 <p align="left">
         <a href="README_CN.md">中文</a>&nbsp ｜ &nbsp <a href="README.md">English</a>&nbsp ｜ &nbsp日本語&nbsp
 </p>

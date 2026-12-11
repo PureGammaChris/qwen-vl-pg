@@ -7,3 +7,6 @@ python -m unittest discover -s pg_vl_training/tests -v
 python -m unittest discover -s pg_vl_optimization/tests -v
 python -m unittest discover -s pg_eval/tests -v
 python -m unittest discover -s pg_acceptance/tests -v
+python -m unittest discover -s pg_dataset/tests -v
+python -m unittest discover -s pg_vl_batch/tests -v
+python -m unittest discover -s pg_vl_batch_quality/tests -v

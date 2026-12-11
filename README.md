@@ -1,21 +1,22 @@
 # Qwen-VL PG
 
-This fork adds a modern Qwen3-VL engineering workflow alongside the original Qwen-VL project. Model weights and upstream research remain attributed to Qwen. The same client can use an Ascend deployment or a separate NVIDIA CUDA deployment.
+**Maintained by PG.** Qwen-VL PG provides a resumable visual task pipeline on top of the public Qwen3-VL model family. Its primary accelerator deployment uses Huawei Ascend Atlas A2 or A3 with vLLM Ascend and CANN. The original Qwen-VL material is retained below. The upstream Qwen project retains credit for its models, weights and research.
 
 | Start here | What it covers |
 | --- | --- |
-| [Accelerator serving](docs/accelerator-serving.md) | vLLM Ascend A2/A3 and NVIDIA CUDA profiles, strict device preflight, text, local images, and short video |
-| [Auditable LoRA fine-tuning](pg_vl_training/README.md) | Source-group and image leakage checks, response-only loss, adapter and merged safetensors provenance |
-| [Quantization and response distillation](pg_vl_optimization/README.md) | Train-only calibration, candidate Ascend W8A8 recipe, verified teacher outputs, paired acceptance gate |
-| [Reproducible evaluation](pg_eval/README.md) | Synthetic OCR, tables, image reasoning and grounding, deterministic grading and human review diagnostics |
-| [Paired accelerator acceptance](pg_acceptance/README.md) | Record matching weights, task fingerprints and quality and latency evidence across Ascend and CUDA |
+| [Huawei Ascend quickstart](README_CN.md#在华为昇腾卡上运行) | Start vLLM Ascend on the target host and submit a visual request |
+| [Resumable batch processing](pg_vl_batch/README.md) | Text, local images and short video, bounded workers, durable progress and explicit retries |
+| [Batch quality reports](pg_vl_batch_quality/README.md) | Strict grading, independent reference labels, completion coverage and measured request latency |
+| [Dataset preparation](pg_dataset/README.md) | Media validation, source-grouped splits and isolation of scoring labels |
+| [Auditable LoRA fine-tuning](pg_vl_training/README.md) | Dataset preparation, response-only loss, adapter and merged checkpoint evaluation |
+| [Quantization and response distillation](pg_vl_optimization/README.md) | Train-only calibration, candidate Ascend W8A8 recipe and verified teacher outputs |
+| [Accelerator serving and alternate environments](docs/accelerator-serving.md) | Atlas A2/A3, NVIDIA CUDA, immutable checkpoint options and device preflight |
+| [Batch recovery evidence](docs/qwen-batch-cpu-evidence.md) | Real CPU inference, process interruption, durable resume and selective retry |
 | [Public model CPU check](docs/qwen-cpu-reference.md) | Official Qwen3-VL-2B weights on four paired Chinese invoice and table inputs |
-| [Deployment acceptance guide](docs/acceptance.md) | What to measure on each device, how to compare changes, and how to qualify a release |
-| [LLaVA companion fork](https://github.com/PureGammaChris/llava-pg) | LLaVA reference inference and scanned PDF intake |
 
-**Validation status** — CPU tests exercise a tiny random-weight Qwen3-VL LoRA update, adapter integrity, merge and reload. Service tests use launcher plans and a local test endpoint. Accelerator model runs, W8A8 quality and performance, and real Chinese OCR results require separate measurement.
+CPU validation is available for the data, training and batch contracts. The Ascend deployment path is documented separately. PG has not recorded on-card accuracy or performance for this release.
 
-To reproduce software checks after installing the documented dependencies, run `bash scripts/check-pg-qwen-vl.sh`. Set `PG_VL_TINY_TRAIN=1` to include the tiny CPU model test.
+Run `bash scripts/check-pg-qwen-vl.sh` from the repository root. Set `PG_VL_TINY_TRAIN=1` to include the tiny CPU model test.
 
 ---
 

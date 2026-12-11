@@ -1,17 +1,42 @@
-# Qwen-VL PG 多模态工程
+# Qwen-VL PG
 
-本 fork 在保留上游 Qwen-VL 的基础上，新增 Qwen3-VL 的推理服务、训练和评测流程。基础模型与公开权重归原上游项目。华为昇腾使用 CANN 与 vLLM Ascend，英伟达使用单独的 CUDA 环境。
+**由 PG 维护。** 本项目把 Qwen3-VL 接入可续跑的多模态批处理、数据治理、回归评测和 LoRA 工作流。主要加速部署使用华为昇腾 Atlas A2 或 A3、CANN 与 vLLM Ascend。原始 Qwen-VL 资料保留在下方，模型、公开权重和上游研究归 Qwen 项目。
 
 | 入口 | 内容 |
 | --- | --- |
-| [双硬件部署](docs/accelerator-serving.md) | Ascend A2/A3、NVIDIA CUDA、设备检查、文图和短视频推理 |
+| [多模态批处理](pg_vl_batch/README.md) | 批量处理文本、图片和短视频，保存进度并按规则恢复 |
+| [批处理评测](pg_vl_batch_quality/README.md) | 独立参考答案、严格评分、完成率和分模态时延 |
+| [训练和评测数据准备](pg_dataset/README.md) | 按源分组切分，分开保存推理输入与参考答案 |
 | [LoRA 微调](pg_vl_training/README.md) | 数据隔离、仅监督回答、适配器和合并权重 |
-| [量化与回答蒸馏](pg_vl_optimization/README.md) | 训练集校准、候选 W8A8、教师回答核验、上线对照门槛 |
-| [OCR 与视觉评测](pg_eval/README.md) | 合成文档、表格和图像任务、确定性评分、双人评分一致性 |
-| [公开模型 CPU 实测](docs/qwen-cpu-reference.md) | 官方 Qwen3-VL-2B 权重实跑两组中文发票和表格样例 |
-| [验收方法](docs/acceptance.md) | 同权重迁移对照、任务切片、性能记录、上线与回滚 |
+| [量化与回答蒸馏](pg_vl_optimization/README.md) | 训练集校准、候选 W8A8 与教师回答核验 |
 
-已用 CPU 完成小型随机权重 Qwen3-VL 的 LoRA 更新、适配器校验和合并重载测试。升腾与 CUDA 实卡运行、真实中文文档准确率以及量化收益单独验收。
+## 在华为昇腾卡上运行
+
+先在目标主机安装与卡型号匹配的驱动和固件，并确认 Docker 可用。下面以 Atlas A2 为例。Atlas A3 将 `ascend-a2` 改为 `ascend-a3`。请按[部署指南](docs/accelerator-serving.md)确认镜像、设备映射和本地权重。
+
+```bash
+npu-smi info
+python -m pg_qwenvl serve --backend ascend-a2 --devices 0 --preflight-only
+python -m pg_qwenvl serve --backend ascend-a2 --devices 0 \
+  --checkpoint-dir /models/Qwen3-VL-4B-Instruct --offline
+```
+
+服务就绪后，在另一个终端运行一条图片请求。启用了服务密钥时，单条请求从 `OPENAI_API_KEY` 读取匹配的专用凭据。
+
+```bash
+python -m pg_qwenvl infer --model Qwen/Qwen3-VL-4B-Instruct \
+  --image ./table.png --prompt '读取表格中可见的内容，无法辨认的内容用 null。'
+```
+
+按[清单格式](pg_vl_batch/README.md)准备 `requests.jsonl`，再把任务提交到同一个昇腾服务。输入媒体保持在本机。已持久化的成功任务不会在续跑时重新提交。启用了服务密钥时，请为批处理配置 `PG_VL_BATCH_API_KEY`。
+
+```bash
+python -m pg_vl_batch run --manifest requests.jsonl --workdir ./batch-state \
+  --base-url http://127.0.0.1:8000/v1 --model Qwen/Qwen3-VL-4B-Instruct
+python -m pg_vl_batch export --workdir ./batch-state --output predictions.jsonl
+```
+
+CPU 测试与昇腾配置分开记录。当前版本未记录 PG 实卡精度或性能结果。
 
 ---
 

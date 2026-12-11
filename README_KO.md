@@ -1,3 +1,11 @@
+# Qwen-VL PG
+
+**PG가 유지보수합니다.** Qwen3-VL 배치 추론, 데이터 준비 및 평가를 제공합니다. 기본 가속기 구성은 Huawei Ascend Atlas A2/A3, CANN, vLLM Ascend입니다. 모델, 가중치 및 연구의 출처는 원본 Qwen 프로젝트입니다.
+
+[Huawei Ascend 실행 가이드](README_CN.md#在华为昇腾卡上运行)
+
+---
+
 <p align="left">
         <a href="README_CN.md">中文</a>&nbsp ｜ &nbspEnglish&nbsp&nbsp ｜ &nbsp<a href="README_JA.md">日本語</a>&nbsp ｜ &nbsp<a href="README_KO.md">한국어</a>&nbsp
 </p>
