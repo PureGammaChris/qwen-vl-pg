@@ -347,11 +347,11 @@ def qualify(
     report = {
         "kind": "qwen-hardware", "schema_version": 1, "backend": profile.backend,
         "model": profile.model, "started_at": _utc(), "ok": False, "checks": [],
-        "run_profile": {
+        "profile": {
+            "dtype": "bfloat16", "quantization": profile.quantization, "device_count": len(profile.devices),
             "context": profile.context, "max_seqs": profile.max_seqs,
             "images": profile.images, "videos": profile.videos, "video_frames": profile.video_frames,
             "memory_fraction": profile.memory_fraction, "graphs": profile.graphs,
-            "tensor_parallel": len(profile.devices), "quantization": profile.quantization,
         },
     }
     stage = "fixtures"

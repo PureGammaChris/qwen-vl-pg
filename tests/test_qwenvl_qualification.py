@@ -197,6 +197,11 @@ class LifecycleTests(unittest.TestCase):
         report = self.run_gate()
         self.assertTrue(report["ok"])
         self.assertEqual(report["source_commit"], SOURCE)
+        self.assertEqual(report["profile"], {
+            "dtype": "bfloat16", "quantization": None, "device_count": 1,
+            "context": 8192, "max_seqs": 4, "images": 4, "videos": 1, "video_frames": 12,
+            "memory_fraction": 0.82, "graphs": False,
+        })
         self.assertEqual(report["model_identity"]["sha256_or_revision"], REVISION)
         self.assertEqual(report["image"]["id"], IMAGE_ID)
         self.assertEqual(report["preflight"]["devices"][0]["device"], "cuda:0")
