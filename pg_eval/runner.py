@@ -1,0 +1,62 @@
+"""Run model-facing tasks without opening any reference answers."""
+
+import json
+from contextlib import ExitStack
+from pathlib import Path
+from time import perf_counter_ns
+
+from .verify import image_path
+
+
+def _build_backend(args):
+    if args.backend == "llava":
+        from pg_llava import LlavaRuntime, RuntimeConfig
+
+        model = LlavaRuntime.load(RuntimeConfig(model=args.model, device=args.device, revision=args.revision, offline=args.offline))
+
+        def predict(prompt, path):
+            return model.generate(prompt, images=[str(path)], max_new_tokens=args.max_tokens).text
+
+    else:
+        from pg_qwenvl.client import Client, Media
+
+        model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout)
+
+        def predict(prompt, path):
+            return model.complete(
+                prompt=prompt, media=(Media("image", path),), max_tokens=args.max_tokens
+            )["text"]
+
+    return predict
+
+
+def evaluate(root, tasks, output, predict, timings=None):
+    """Capture raw text or typed runtime failures in an exclusive JSONL output."""
+    accepted, errors = 0, 0
+    with ExitStack() as stack:
+        result = stack.enter_context(Path(output).open("x", encoding="utf-8", newline="\n"))
+        timing_file = (
+            stack.enter_context(Path(timings).open("x", encoding="utf-8", newline="\n"))
+            if timings is not None else None
+        )
+        for item_id, item in tasks.items():
+            row = {"id": item_id}
+            try:
+                path = image_path(root, item)
+                started = perf_counter_ns()
+                response = predict(item["prompt"], path)
+                latency_ms = max(1, perf_counter_ns() - started) / 1_000_000
+                if not isinstance(response, str) or len(response) > 16384:
+                    raise ValueError("Expected decoded model text of at most 16384 characters")
+                row["text"] = response
+                accepted += 1
+            except (RuntimeError, ValueError, OSError, KeyError) as exc:
+                # Exception text may include prompts, secrets, or local paths.
+                row["error"] = type(exc).__name__
+                errors += 1
+            if "text" in row and timing_file is not None:
+                timing_file.write(json.dumps({"id": item_id, "latency_ms": latency_ms}) + "\n")
+                timing_file.flush()
+            result.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            result.flush()
+    return {"outputs": accepted, "runtime_errors": errors}, int(errors > 0)
