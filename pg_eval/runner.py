@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter_ns
 
-from .verify import image_path
+from .verify import media_kind, media_path
 
 
 def _build_backend(args):
@@ -14,17 +14,18 @@ def _build_backend(args):
 
         model = LlavaRuntime.load(RuntimeConfig(model=args.model, device=args.device, revision=args.revision, offline=args.offline))
 
-        def predict(prompt, path):
-            return model.generate(prompt, images=[str(path)], max_new_tokens=args.max_tokens).text
+        def predict(prompt, path, kind):
+            options = {"video": path, "video_frames": args.video_frames} if kind == "video" else {"images": [str(path)]}
+            return model.generate(prompt, **options, max_new_tokens=args.max_tokens).text
 
     else:
         from pg_qwenvl.client import Client, Media
 
         model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout)
 
-        def predict(prompt, path):
+        def predict(prompt, path, kind):
             return model.complete(
-                prompt=prompt, media=(Media("image", path),), max_tokens=args.max_tokens
+                prompt=prompt, media=(Media(kind, path),), max_tokens=args.max_tokens
             )["text"]
 
     return predict
@@ -42,9 +43,10 @@ def evaluate(root, tasks, output, predict, timings=None):
         for item_id, item in tasks.items():
             row = {"id": item_id}
             try:
-                path = image_path(root, item)
+                path = media_path(root, item)
+                kind = media_kind(item)
                 started = perf_counter_ns()
-                response = predict(item["prompt"], path)
+                response = predict(item["prompt"], path, kind)
                 latency_ms = max(1, perf_counter_ns() - started) / 1_000_000
                 if not isinstance(response, str) or len(response) > 16384:
                     raise ValueError("Expected decoded model text of at most 16384 characters")

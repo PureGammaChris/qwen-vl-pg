@@ -1,10 +1,10 @@
 # Vision–language acceptance tests
 
-This package provides reproducible smoke fixtures, strict scoring, paired model comparison, and reviewer calibration for the PureGamma LLaVA and Qwen-VL forks. The generated images contain shapes and synthetic invoice or table fields only. Report results on these examples as synthetic smoke scores.
+This package provides reproducible smoke fixtures, strict scoring, paired model comparison, and reviewer calibration for the PureGamma LLaVA and Qwen-VL forks. The generated media contain shapes, synthetic invoice or table fields, and optional short color-order clips. Report results on these examples as synthetic smoke scores.
 
 ## Run the workflow
 
-Start in the repository root with Python 3.10 or newer. Generation, validation, and scoring use the standard library. Inference requires the corresponding repository adapter.
+Start in the repository root with Python 3.10 or newer. Image generation, asset validation, and scoring use the standard library. Optional video generation invokes a local FFmpeg with libx264. Inference requires the corresponding repository adapter.
 
 ```bash
 python -m pg_eval fixtures --output /tmp/pg-eval --seed 42
@@ -36,7 +36,7 @@ python -m pg_eval run --backend qwen --base-url http://127.0.0.1:8000/v1 \
   --output /tmp/qwen.jsonl --timings /tmp/qwen-time.jsonl
 ```
 
-The runner reads task manifests and image files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative image paths it names. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
+The runner reads task manifests and media files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative media paths it names. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
 
 ```bash
 python -m pg_eval score --data /tmp/pg-eval --predictions /tmp/qwen.jsonl
@@ -47,6 +47,28 @@ python -m pg_eval panel --data /tmp/pg-eval \
 
 All commands except `fixtures` and `validate` select `test` by default. Use `--split dev` for iteration and spend the protected test split only after versioning the experiment.
 
+## Temporal video check
+
+Use H.264 MP4 files, 96 × 96 pixels, 6 frames per second, and a two-second timeline. The paired clips share the same opening and closing frames. Only the order of the two central color events changes. Hard clips add irrelevant gray motion. The generator records the FFmpeg version, and exact asset hashes are repeatable with the same encoder build. Scoring and asset validation do not need FFmpeg.
+
+```bash
+python -m pg_eval fixtures --output /tmp/pg-eval-video --seed 42 --include-video
+python -m pg_eval validate --data /tmp/pg-eval-video
+python -m pg_eval run --backend llava --device npu:0 --offline \
+  --model /models/llava-onevision-qwen2-0.5b-ov-hf \
+  --data /tmp/pg-eval-video --family temporal --video-frames 8 --max-tokens 16 \
+  --output /tmp/llava-video.jsonl --timings /tmp/llava-video-time.jsonl
+
+python -m pg_eval run --backend qwen --base-url http://127.0.0.1:8000/v1 \
+  --model Qwen/Qwen3-VL-4B-Instruct --data /tmp/pg-eval-video \
+  --family temporal --max-tokens 16 --output /tmp/qwen-video.jsonl
+python -m pg_eval score --data /tmp/pg-eval-video --family temporal --predictions /tmp/llava-video.jsonl
+python -m pg_eval compare --data /tmp/pg-eval-video --family temporal \
+  --baseline /tmp/llava-video.jsonl --candidate /tmp/qwen-video.jsonl
+```
+
+Install the LLaVA adapter with its optional video dependencies and use a video-capable checkpoint. Use a video-enabled Qwen service. The runner sends the clip through the backend's video input and records a failure if the backend rejects it. Generating with `--video-groups-per-split 2` limits the smoke test to four clips per split. The default is 4 train, 4 dev, and 8 test groups. The image fixture bytes stay unchanged when video is added.
+
 ## Task definition
 
 | Family | Input and answer | Verifier | Hard variant |
@@ -56,8 +78,9 @@ All commands except `fixtures` and `validate` select `test` by default. Use `--s
 | Grounding | Image, target, four pixel coordinates | Valid 256×256 half-open box and IoU ≥ 0.5 | More visually similar objects |
 | OCR | Invoice field, five digits or CJK city name | Exact field text | Scanner-like grayscale speckle and reordered fields |
 | Table lookup | Row ID and amount column, integer | Exact cell value | More rows and scanner-like speckle, with column order varied independently |
+| Temporal order | Two color events in video | Exact ordered pair, such as `red then blue` | Irrelevant gray motion |
 
-Each group contains two images that share a prompt and differ in the answer. The train/dev/test split assigns whole groups to prevent paired leakage. Generated assets are checked for SHA-256 integrity and exact duplication. Group IDs catch known lineage overlap across splits. Protect real evaluation with document-family or source-level splitting, a separately controlled answer store, near-duplicate and template checks, and a contamination review for public sources. Public generator seeds and prompts are available for reproducibility, so this suite alone cannot demonstrate a frontier-model gap or production OCR quality.
+Each group contains two media assets that share a prompt and differ in the answer. The train/dev/test split assigns whole groups to prevent paired leakage. Generated assets are checked for SHA-256 integrity and exact duplication. Group IDs catch known lineage overlap across splits. Protect real evaluation with document-family or source-level splitting, a separately controlled answer store, near-duplicate and template checks, and a contamination review for public sources. Public generator seeds and prompts are available for reproducibility, so this suite alone cannot demonstrate a frontier-model gap or production OCR and video quality.
 
 Missing outputs, errors, and invalid output formats remain in the accuracy denominator. Verifier coverage measures the share of outputs that parse against the answer contract. The all-siblings-correct rate catches models that repeat an answer on a contrast pair. Paired comparisons report a group bootstrap interval and a two-sided group sign-permutation test. The latter assumes exchangeable sign under the null. Treat per-slice statistics as exploratory and account for multiple comparisons before making a release claim. With four or more runs, the item panel reports point-biserial correlation against the total score from other groups. It leaves a value blank when too few runs are present or correlation is undefined. Avoid treating near-identical model variants as independent evidence.
 

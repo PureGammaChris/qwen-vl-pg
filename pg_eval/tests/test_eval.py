@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from pg_eval.__main__ import main
 from pg_eval.compare import compare_models, item_panel
-from pg_eval.fixtures import FAMILIES, make_fixtures, write_jsonl
+from pg_eval.fixtures import IMAGE_FAMILIES, make_fixtures, write_jsonl
 from pg_eval.rubric import CRITERIA, review_report
 from pg_eval.runner import evaluate
 from pg_eval.verify import (
@@ -34,7 +34,7 @@ class EvaluationTest(unittest.TestCase):
         all_tasks = load_tasks(self.dataset)
         self.assertEqual(len(all_tasks), 40)
         self.assertEqual(len({task["sha256"] for task in all_tasks.values()}), 40)
-        self.assertEqual(set(task["family"] for task in all_tasks.values()), set(FAMILIES))
+        self.assertEqual(set(task["family"] for task in all_tasks.values()), set(IMAGE_FAMILIES))
         gold = load_gold(self.dataset, all_tasks)
         groups = {}
         for item_id, item in all_tasks.items():
@@ -124,9 +124,10 @@ class EvaluationTest(unittest.TestCase):
         output = self.path / "predictions.jsonl"
         timings = self.path / "timings.jsonl"
 
-        def fake(prompt, path):
+        def fake(prompt, path, kind):
             nonlocal count
             count += 1
+            self.assertEqual(kind, "image")
             self.assertTrue(prompt and path.read_bytes().startswith(b"\x89PNG"))
             if count == 1:
                 raise ValueError("private backend context")

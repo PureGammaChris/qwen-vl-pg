@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 
 from .documents import build_documents, prepare_cjk_font
+from .video import VIDEO_FPS, VIDEO_FRAMES, VIDEO_GROUPS, ffmpeg_encoder, temporal_group
 
 SIZE = 256
 COLORS = {
@@ -17,7 +18,8 @@ COLORS = {
     "yellow": (235, 175, 18),
 }
 SHAPES = ("square", "circle", "triangle")
-FAMILIES = ("count", "spatial", "grounding", "ocr", "table")
+IMAGE_FAMILIES = ("count", "spatial", "grounding", "ocr", "table")
+FAMILIES = (*IMAGE_FAMILIES, "temporal")
 SPLIT_SIZES = {"train": 10, "dev": 15, "test": 30}
 LEVELS = ("easy", "hard")
 
@@ -107,20 +109,32 @@ def _latent_group(rng, family, level):
     return [(a, first)] + rest, [(b, first)] + rest, prompt, _box((*a, *first)), _box((*b, *first))
 
 
-def make_fixtures(output, seed=42, split_sizes=None, cjk_font=None, font_index=0):
+def make_fixtures(
+    output, seed=42, split_sizes=None, cjk_font=None, font_index=0, *,
+    include_video=False, video_groups_per_split=None,
+):
     """Write task assets and separate gold labels to a new directory."""
     fonts = prepare_cjk_font(cjk_font, font_index) if cjk_font is not None else None
+    if video_groups_per_split is not None and (
+        not include_video or type(video_groups_per_split) is not int or not 1 <= video_groups_per_split <= 32
+    ):
+        raise ValueError("Video groups per split require video fixtures and must be in [1, 32]")
+    video_info = ffmpeg_encoder() if include_video else None
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     (output / "images").mkdir()
     rng = random.Random(seed)
-    seen = set()
+    seen, video_scenes = set(), set()
     split_sizes = SPLIT_SIZES if split_sizes is None else split_sizes
+    if include_video:
+        (output / "videos").mkdir()
+        video_rng = random.Random(f"pg_eval/temporal/v1/{seed}")
+        video_sizes = {split: video_groups_per_split or VIDEO_GROUPS[split] for split in split_sizes}
     for split, groups in split_sizes.items():
         tasks, labels = [], []
         for index in range(groups):
-            family = FAMILIES[index % len(FAMILIES)]
-            level = LEVELS[(index // len(FAMILIES)) % len(LEVELS)]
+            family = IMAGE_FAMILIES[index % len(IMAGE_FAMILIES)]
+            level = LEVELS[(index // len(IMAGE_FAMILIES)) % len(LEVELS)]
             group = f"{split}-{index:03d}"
             for _ in range(100):
                 if family in ("ocr", "table"):
@@ -151,13 +165,29 @@ def make_fixtures(output, seed=42, split_sizes=None, cjk_font=None, font_index=0
                     )
                 )
                 labels.append(dict(id=item_id, value=value))
+        if include_video:
+            for index in range(video_sizes[split]):
+                level = LEVELS[index % len(LEVELS)]
+                group = f"{split}-video-{index:03d}"
+                prompt, pair = temporal_group(video_info[0], video_rng, level == "hard", seen, video_scenes)
+                for variant, (movie, digest, label) in enumerate(pair):
+                    item_id = f"{group}-{variant}"
+                    relative = Path("videos") / f"{item_id}.mp4"
+                    (output / relative).write_bytes(movie)
+                    tasks.append(dict(
+                        id=item_id, split=split, group=group, difficulty=level, family="temporal",
+                        video=relative.as_posix(), sha256=digest, prompt=prompt, schema=1,
+                    ))
+                    labels.append(dict(id=item_id, value=label))
         write_jsonl(output / f"tasks-{split}.jsonl", tasks)
         write_jsonl(output / f"gold-{split}.jsonl", labels)
+    info = {"schema": 1, "generator": "pg_eval.synthetic.v1", "synthetic": True, "seed": seed,
+            "groups": split_sizes, "cjk_font": fonts[2] if fonts is not None else None}
+    if include_video:
+        info["video"] = {
+            "generator": "pg_eval.temporal.v1", "encoder": video_info[1], "groups": video_sizes,
+            "frame_rate": VIDEO_FPS, "frames": VIDEO_FRAMES,
+        }
     (output / "fixture-info.json").write_text(
-        json.dumps(
-            {"schema": 1, "generator": "pg_eval.synthetic.v1", "synthetic": True, "seed": seed,
-             "groups": split_sizes, "cjk_font": fonts[2] if fonts is not None else None},
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
+        json.dumps(info, indent=2) + "\n", encoding="utf-8",
     )
