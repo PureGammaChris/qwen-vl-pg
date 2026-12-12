@@ -270,7 +270,8 @@ class BatchTest(unittest.TestCase):
         self.write(row("job"))
         with self.assertRaisesRegex(ValueError, "allow-remote"):
             self.run_job(origin="https://example.invalid/v1")
-        self.work.mkdir(mode=0o755)
+        self.work.mkdir()
+        self.work.chmod(0o755)  # mkdir respects the caller’s umask.
         with self.assertRaisesRegex(ValueError, "operator-owned"):
             self.run_job()
         self.work.chmod(0o700)
