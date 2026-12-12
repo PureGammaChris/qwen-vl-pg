@@ -72,6 +72,12 @@ class API(BaseHTTPRequestHandler):
             if prompt == "transient" and previous == 0:
                 self.reply(503, {"private": "should not be logged"})
                 return
+            if prompt == "interrupted" and previous == 0:
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b'{"choices":')
+                return
             if prompt == "permanent":
                 self.reply(400, {"private": "should not be logged"})
                 return
@@ -187,6 +193,14 @@ class BatchTest(unittest.TestCase):
         self.assertEqual([tuple(item) for item in rows], [(1, "failed"), (2, "succeeded")])
         self.run_job(max_attempts=2)
         self.assertEqual(len(self.server.requests), 5)
+
+    def test_interrupted_response_uses_transport_retry_budget(self):
+        self.write(row("interrupted"))
+        self.assertTrue(self.run_job(max_attempts=2)["ok"])
+        self.assertEqual(self.export()[0]["attempts"], 2)
+        with state.layout(self.work, write=False) as db:
+            error = db.execute("SELECT error FROM attempts WHERE number=1").fetchone()[0]
+        self.assertEqual(json.loads(error), {"code": "transport_error", "http_status": None, "retryable": True})
 
     def test_default_does_not_retry_and_rejects_policy_drift(self):
         self.write(row("retry", "transient"))

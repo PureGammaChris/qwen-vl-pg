@@ -76,11 +76,9 @@ def _attempt(row: Request, root_fd: int, origin: str, model: str, timeout: float
     except HttpStatusError as error:
         return None, _error("http_error", error.status_code, error.status_code in TRANSIENT_HTTP)
     except ClientError as error:
-        if isinstance(error.__cause__, (URLError, OSError)):
+        if isinstance(error.__cause__, (URLError, OSError, HTTPException)):
             return None, _error("transport_error", retryable=True)
         return None, _error("response_protocol_error")
-    except HTTPException:
-        return None, _error("transport_error", retryable=True)
     except RecursionError:
         return None, _error("response_protocol_error")
     except ValueError:
