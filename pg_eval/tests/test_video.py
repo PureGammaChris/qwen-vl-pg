@@ -51,6 +51,10 @@ class VideoAdapterTest(unittest.TestCase):
         client.complete.assert_called_once_with(
             prompt="order?", media=(("video", Path("clip.mp4")),), max_tokens=12,
         )
+        self.assertTrue(module.Client.call_args.kwargs["require_reported_model"])
+        client.complete.return_value = {"text": "red then blue", "finish_reason": "length"}
+        with self.assertRaisesRegex(ValueError, "finish normally"):
+            predict("order?", Path("clip.mp4"), "video")
 
     def test_temporal_answer_requires_distinct_order(self):
         self.assertEqual(check_answer("temporal", "  RED then   blue ", "red then blue"), ("correct", None))

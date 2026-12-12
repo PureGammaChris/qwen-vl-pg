@@ -170,6 +170,20 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual([outcomes[i]["status"] for i in ids], ["error"] * 4 + ["correct"] * (len(ids) - 4))
         self.assertEqual([row["id"] for row in read_jsonl(timings)], ids[4:])
 
+    def test_unencodable_prediction_is_isolated_before_writing_timings(self):
+        output = self.path / "encoding-predictions.jsonl"
+        timings = self.path / "encoding-timings.jsonl"
+        first, second = list(self.tasks)[:2]
+        tasks = {key: self.tasks[key] for key in (first, second)}
+        replies = iter(["\ud800", "深圳"])
+        counts, status = evaluate(self.dataset, tasks, output, lambda *_: next(replies), timings)
+        self.assertEqual((counts, status), ({"outputs": 1, "runtime_errors": 1}, 1))
+        self.assertEqual(read_jsonl(output), [
+            {"id": first, "error": "UnicodeEncodeError"},
+            {"id": second, "text": "深圳"},
+        ])
+        self.assertEqual([row["id"] for row in read_jsonl(timings)], [second])
+
     def test_cluster_paired_comparison(self):
         best = score_predictions(self.tasks, self.gold, self.oracle)
         empty = score_predictions(self.tasks, self.gold, {})
