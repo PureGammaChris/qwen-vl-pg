@@ -88,7 +88,9 @@ def _attempt(row: Request, root_fd: int, origin: str, model: str, timeout: float
     return _result(response)
 
 
-def _dispatch(db, rows: list[Request], root_fd: int, settings: dict, parallel: int) -> None:
+def _dispatch(
+    db, rows: list[Request], root_fd: int, settings: dict, parallel: int, *, uncertain_attempt_limit: int,
+) -> None:
     requests = {row.id: row for row in rows}
     maximum = settings["max_attempts"]
     pending = {}
@@ -101,11 +103,11 @@ def _dispatch(db, rows: list[Request], root_fd: int, settings: dict, parallel: i
 
     with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="qwenvl-batch") as pool:
         try:
-            while pending or state.has_work(db):
+            while pending or state.has_work(db, uncertain_attempt_limit=uncertain_attempt_limit):
                 free = parallel - len(pending)
-                for row in state.available(db, free):
+                for row in state.available(db, free, uncertain_attempt_limit=uncertain_attempt_limit):
                     ident, attempt = row["id"], row["attempts"] + 1
-                    state.reserve(db, ident, attempt)
+                    state.reserve(db, ident, attempt, uncertain_attempt_limit=uncertain_attempt_limit)
                     future = pool.submit(
                         _attempt, requests[ident], root_fd, settings["base_url"],
                         settings["model"], settings["request_timeout"],
@@ -115,7 +117,7 @@ def _dispatch(db, rows: list[Request], root_fd: int, settings: dict, parallel: i
                     completed, _ = wait(pending, timeout=0.20, return_when=FIRST_COMPLETED)
                     for future in completed:
                         record(future)
-                elif state.has_work(db):
+                elif state.has_work(db, uncertain_attempt_limit=uncertain_attempt_limit):
                     # Backoff deadlines are persisted, including across process restarts.
                     time.sleep(0.20)
         except KeyboardInterrupt:
@@ -159,17 +161,19 @@ def run(
         "version": SCHEMA, "manifest_sha256": manifest_sha, "media_root": str(rooted), "model": model,
         "base_url": client.base_url, "request_timeout": request_timeout, "max_attempts": max_attempts,
     }
+    # The opt-in only applies to reservations made by this run.
+    uncertain_attempt_limit = max_attempts if retry_uncertain else 0
     with state.layout(workdir, write=True) as db:
         state.init(db, settings, rows)
-        state.recover(db, retry_uncertain=retry_uncertain, max_attempts=max_attempts)
-        if not state.has_work(db):
+        state.recover(db)
+        if not state.has_work(db, uncertain_attempt_limit=uncertain_attempt_limit):
             return state.summary(db)
         # Opening the pinned media directory once keeps all requests inside this directory tree.
         root_fd = os.open(rooted, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             if model not in client.list_models():
                 raise ClientError("selected model is absent from the configured origin")
-            _dispatch(db, rows, root_fd, settings, parallel)
+            _dispatch(db, rows, root_fd, settings, parallel, uncertain_attempt_limit=uncertain_attempt_limit)
         finally:
             os.close(root_fd)
         return state.summary(db)
