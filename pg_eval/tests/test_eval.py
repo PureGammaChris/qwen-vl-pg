@@ -146,6 +146,30 @@ class EvaluationTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             evaluate(data, self.tasks, output, fake)
 
+    def test_qwen_only_scores_complete_answers_from_the_requested_model(self):
+        output = self.path / "qwen-predictions.jsonl"
+        timings = self.path / "qwen-timings.jsonl"
+        ids = list(self.tasks)
+        # Every answer would score as correct if the runner ignored response metadata.
+        responses = [
+            {"model": "mock", "choices": [{
+                "message": {"content": self.oracle[ident]["text"]}, "finish_reason": "stop",
+            }]}
+            for ident in ids
+        ]
+        responses[0]["model"] = "other"
+        del responses[1]["model"]
+        responses[2]["choices"][0]["finish_reason"] = "length"
+        del responses[3]["choices"][0]["finish_reason"]
+        with patch("pg_qwenvl.client.Client._request", side_effect=responses), contextlib.redirect_stdout(io.StringIO()):
+            status = main(["run", "--backend", "qwen", "--model", "mock", "--data", str(self.dataset),
+                           "--output", str(output), "--timings", str(timings)])
+        self.assertEqual(status, 1)
+        rows = load_predictions(output, self.tasks)
+        outcomes = score_predictions(self.tasks, self.gold, rows)
+        self.assertEqual([outcomes[i]["status"] for i in ids], ["error"] * 4 + ["correct"] * (len(ids) - 4))
+        self.assertEqual([row["id"] for row in read_jsonl(timings)], ids[4:])
+
     def test_cluster_paired_comparison(self):
         best = score_predictions(self.tasks, self.gold, self.oracle)
         empty = score_predictions(self.tasks, self.gold, {})

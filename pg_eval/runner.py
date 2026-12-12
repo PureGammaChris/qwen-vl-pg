@@ -34,12 +34,15 @@ def _build_backend(args):
     else:
         from pg_qwenvl.client import Client, Media
 
-        model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout)
+        model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout, require_reported_model=True)
 
         def predict(prompt, path, kind):
-            return model.complete(
+            response = model.complete(
                 prompt=prompt, media=(Media(kind, path),), max_tokens=args.max_tokens
-            )["text"]
+            )
+            if response["finish_reason"] != "stop":
+                raise ValueError("evaluation response did not finish normally")
+            return response["text"]
 
     return predict
 

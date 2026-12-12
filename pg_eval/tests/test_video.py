@@ -38,7 +38,7 @@ class VideoAdapterTest(unittest.TestCase):
 
     def test_passes_video_to_qwen_as_video(self):
         client = Mock()
-        client.complete.return_value = {"text": "red then blue"}
+        client.complete.return_value = {"text": "red then blue", "finish_reason": "stop"}
         module = SimpleNamespace(
             Client=Mock(return_value=client), Media=lambda kind, path: (kind, path),
         )
