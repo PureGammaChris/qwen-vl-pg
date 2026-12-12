@@ -117,6 +117,31 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(report["overall"]["statuses"], dict(correct=17, wrong=0, invalid=1, missing=1, error=1))
         self.assertEqual(report["all_siblings_correct"], dict(groups=10, rate=0.8))
 
+    def test_missing_timing_directory_does_not_reserve_other_outputs(self):
+        output = self.path / "retry.jsonl"
+        report = self.path / "retry-runtime.json"
+        timings = self.path / "retry-timing" / "rows.jsonl"
+        argv = ["run", "--backend", "llava", "--model", "mock", "--data", str(self.dataset),
+                "--output", str(output), "--timings", str(timings), "--runtime-report", str(report)]
+
+        def fake(prompt, path, kind):
+            return "left"
+
+        fake.runtime_report = {"kind": "fixture"}
+        with patch("pg_eval.__main__._build_backend", return_value=fake) as build:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(argv), 2)
+            self.assertFalse(output.exists())
+            self.assertFalse(report.exists())
+            build.assert_not_called()
+
+            timings.parent.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(argv), 0)
+            self.assertEqual(json.loads(report.read_text()), fake.runtime_report)
+            self.assertEqual(len(read_jsonl(timings)), len(self.tasks))
+            self.assertEqual(set(load_predictions(output, self.tasks)), set(self.tasks))
+
     def test_runner_does_not_read_gold_and_sanitizes_errors(self):
         data = self._bad_manifest("runner", lambda *_: None)
         (data / "gold-test.jsonl").unlink()

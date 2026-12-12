@@ -105,6 +105,8 @@ def main(argv=None):
                 if len({path.resolve() for path in output_paths}) != len(output_paths):
                     raise ValueError("Each output path must be different")
                 for path in output_paths:
+                    if not path.parent.is_dir():
+                        raise ValueError(f"Output directory does not exist or is not a directory: {path.parent}")
                     if path.exists():
                         raise ValueError(f"Output already exists: {path}")
                 backend = _build_backend(args)
