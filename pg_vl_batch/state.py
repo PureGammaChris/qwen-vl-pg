@@ -20,6 +20,7 @@ APPLICATION_ID = 0x50475642
 DB = "state.sqlite3"
 LOCK = ".batch.lock"
 STATES = ("pending", "running", "retry", "succeeded", "failed", "uncertain")
+_DISPATCHABLE = "(status IN ('pending','retry') OR (status='uncertain' AND attempts<?))"
 TABLES = """
 CREATE TABLE IF NOT EXISTS batch (identity TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS requests (
@@ -161,7 +162,7 @@ def init(db, job: dict, requests: list[Request]) -> None:
         )
 
 
-def recover(db, *, retry_uncertain: bool, max_attempts: int) -> None:
+def recover(db) -> None:
     when = utc()
     error = stable({"code": "request_outcome_unknown", "http_status": None, "retryable": False}).decode()
     with db:
@@ -173,32 +174,37 @@ def recover(db, *, retry_uncertain: bool, max_attempts: int) -> None:
             "UPDATE requests SET status='uncertain', completed_at=?, error=? WHERE status='running'",
             (when, error),
         )
-        if retry_uncertain:
-            db.execute(
-                "UPDATE requests SET status='pending', completed_at=NULL, error=NULL "
-                "WHERE status='uncertain' AND attempts<?",
-                (max_attempts,),
-            )
+        # Older versions requeued uncertain requests before dispatching them.
+        db.execute(
+            "UPDATE requests SET (status, completed_at, error)=("
+            "SELECT 'uncertain', previous.finished_at, previous.error FROM attempts AS previous "
+            "WHERE previous.id=requests.id AND previous.number=requests.attempts "
+            "AND previous.outcome='uncertain'"
+            ") WHERE status='pending' AND attempts>0"
+        )
         db.execute("UPDATE requests SET ready_at=min(ready_at, ?) WHERE status='retry'", (time.time() + 30,))
 
 
-def available(db, count: int):
+def available(db, count: int, *, uncertain_attempt_limit: int = 0):
     return db.execute(
-        "SELECT id, attempts FROM requests WHERE status IN ('pending','retry') AND ready_at<=? ORDER BY ordinal LIMIT ?",
-        (time.time(), count),
+        f"SELECT id, attempts FROM requests WHERE {_DISPATCHABLE} "
+        "AND (status='uncertain' OR ready_at<=?) ORDER BY ordinal LIMIT ?",
+        (uncertain_attempt_limit, time.time(), count),
     ).fetchall()
 
 
-def has_work(db) -> bool:
-    return db.execute("SELECT 1 FROM requests WHERE status IN ('pending','retry') LIMIT 1").fetchone() is not None
+def has_work(db, *, uncertain_attempt_limit: int = 0) -> bool:
+    return db.execute(
+        f"SELECT 1 FROM requests WHERE {_DISPATCHABLE} LIMIT 1", (uncertain_attempt_limit,)
+    ).fetchone() is not None
 
 
-def reserve(db, ident: str, number: int) -> None:
+def reserve(db, ident: str, number: int, *, uncertain_attempt_limit: int = 0) -> None:
     with db:
         row = db.execute(
-            "UPDATE requests SET status='running', attempts=?, error=NULL "
-            "WHERE id=? AND status IN ('pending','retry') AND attempts=?",
-            (number, ident, number - 1),
+            "UPDATE requests SET status='running', attempts=?, completed_at=NULL, error=NULL "
+            f"WHERE id=? AND attempts=? AND {_DISPATCHABLE}",
+            (number, ident, number - 1, uncertain_attempt_limit),
         )
         if row.rowcount != 1:
             raise RuntimeError("batch request was no longer available for dispatch")

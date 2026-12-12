@@ -38,7 +38,9 @@ python -m pg_eval run --backend qwen --base-url http://127.0.0.1:8000/v1 \
   --output /tmp/qwen.jsonl --timings /tmp/qwen-time.jsonl
 ```
 
-The runner reads task manifests and media files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative media paths it names. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
+The runner reads task manifests and media files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative media paths it names.
+
+For Qwen, each response must report the requested model ID and `finish_reason="stop"`. Truncated answers and replies with missing or mismatched metadata count as runtime errors. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
 
 ```bash
 python -m pg_eval score --data /tmp/pg-eval --predictions /tmp/qwen.jsonl

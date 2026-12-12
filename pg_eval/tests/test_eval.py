@@ -117,6 +117,31 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(report["overall"]["statuses"], dict(correct=17, wrong=0, invalid=1, missing=1, error=1))
         self.assertEqual(report["all_siblings_correct"], dict(groups=10, rate=0.8))
 
+    def test_missing_timing_directory_does_not_reserve_other_outputs(self):
+        output = self.path / "retry.jsonl"
+        report = self.path / "retry-runtime.json"
+        timings = self.path / "retry-timing" / "rows.jsonl"
+        argv = ["run", "--backend", "llava", "--model", "mock", "--data", str(self.dataset),
+                "--output", str(output), "--timings", str(timings), "--runtime-report", str(report)]
+
+        def fake(prompt, path, kind):
+            return "left"
+
+        fake.runtime_report = {"kind": "fixture"}
+        with patch("pg_eval.__main__._build_backend", return_value=fake) as build:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(argv), 2)
+            self.assertFalse(output.exists())
+            self.assertFalse(report.exists())
+            build.assert_not_called()
+
+            timings.parent.mkdir()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main(argv), 0)
+            self.assertEqual(json.loads(report.read_text()), fake.runtime_report)
+            self.assertEqual(len(read_jsonl(timings)), len(self.tasks))
+            self.assertEqual(set(load_predictions(output, self.tasks)), set(self.tasks))
+
     def test_runner_does_not_read_gold_and_sanitizes_errors(self):
         data = self._bad_manifest("runner", lambda *_: None)
         (data / "gold-test.jsonl").unlink()
@@ -145,6 +170,44 @@ class EvaluationTest(unittest.TestCase):
         self.assertTrue(all(row["latency_ms"] > 0 for row in timing_rows))
         with self.assertRaises(FileExistsError):
             evaluate(data, self.tasks, output, fake)
+
+    def test_qwen_only_scores_complete_answers_from_the_requested_model(self):
+        output = self.path / "qwen-predictions.jsonl"
+        timings = self.path / "qwen-timings.jsonl"
+        ids = list(self.tasks)
+        # Every answer would score as correct if the runner ignored response metadata.
+        responses = [
+            {"model": "mock", "choices": [{
+                "message": {"content": self.oracle[ident]["text"]}, "finish_reason": "stop",
+            }]}
+            for ident in ids
+        ]
+        responses[0]["model"] = "other"
+        del responses[1]["model"]
+        responses[2]["choices"][0]["finish_reason"] = "length"
+        del responses[3]["choices"][0]["finish_reason"]
+        with patch("pg_qwenvl.client.Client._request", side_effect=responses), contextlib.redirect_stdout(io.StringIO()):
+            status = main(["run", "--backend", "qwen", "--model", "mock", "--data", str(self.dataset),
+                           "--output", str(output), "--timings", str(timings)])
+        self.assertEqual(status, 1)
+        rows = load_predictions(output, self.tasks)
+        outcomes = score_predictions(self.tasks, self.gold, rows)
+        self.assertEqual([outcomes[i]["status"] for i in ids], ["error"] * 4 + ["correct"] * (len(ids) - 4))
+        self.assertEqual([row["id"] for row in read_jsonl(timings)], ids[4:])
+
+    def test_unencodable_prediction_is_isolated_before_writing_timings(self):
+        output = self.path / "encoding-predictions.jsonl"
+        timings = self.path / "encoding-timings.jsonl"
+        first, second = list(self.tasks)[:2]
+        tasks = {key: self.tasks[key] for key in (first, second)}
+        replies = iter(["\ud800", "深圳"])
+        counts, status = evaluate(self.dataset, tasks, output, lambda *_: next(replies), timings)
+        self.assertEqual((counts, status), ({"outputs": 1, "runtime_errors": 1}, 1))
+        self.assertEqual(read_jsonl(output), [
+            {"id": first, "error": "UnicodeEncodeError"},
+            {"id": second, "text": "深圳"},
+        ])
+        self.assertEqual([row["id"] for row in read_jsonl(timings)], [second])
 
     def test_cluster_paired_comparison(self):
         best = score_predictions(self.tasks, self.gold, self.oracle)

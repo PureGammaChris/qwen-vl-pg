@@ -72,6 +72,12 @@ class API(BaseHTTPRequestHandler):
             if prompt == "transient" and previous == 0:
                 self.reply(503, {"private": "should not be logged"})
                 return
+            if prompt == "interrupted" and previous == 0:
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b'{"choices":')
+                return
             if prompt == "permanent":
                 self.reply(400, {"private": "should not be logged"})
                 return
@@ -188,6 +194,14 @@ class BatchTest(unittest.TestCase):
         self.run_job(max_attempts=2)
         self.assertEqual(len(self.server.requests), 5)
 
+    def test_interrupted_response_uses_transport_retry_budget(self):
+        self.write(row("interrupted"))
+        self.assertTrue(self.run_job(max_attempts=2)["ok"])
+        self.assertEqual(self.export()[0]["attempts"], 2)
+        with state.layout(self.work, write=False) as db:
+            error = db.execute("SELECT error FROM attempts WHERE number=1").fetchone()[0]
+        self.assertEqual(json.loads(error), {"code": "transport_error", "http_status": None, "retryable": True})
+
     def test_default_does_not_retry_and_rejects_policy_drift(self):
         self.write(row("retry", "transient"))
         self.assertEqual(self.run_job()["counts"]["failed"], 1)
@@ -252,11 +266,57 @@ class BatchTest(unittest.TestCase):
         self.server.list_status = 200
         self.assertTrue(self.run_job()["ok"])
 
+    def test_failed_retry_preflight_keeps_uncertain_dispatch_opt_in(self):
+        self.write(row("unresolved"))
+        self.server.list_status = 503
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            self.run_job(max_attempts=2)
+        with state.layout(self.work, write=True) as db:
+            state.reserve(db, "unresolved", 1)
+
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            self.run_job(max_attempts=2, retry_uncertain=True)
+        self.server.list_status = 200
+        report = self.run_job(max_attempts=2)
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(report["counts"]["uncertain"], 1)
+        self.assertEqual(self.export("still-uncertain.jsonl")[0]["attempts"], 1)
+
+        self.assertTrue(self.run_job(max_attempts=2, retry_uncertain=True)["ok"])
+        self.assertEqual([prompt for prompt, _ in self.server.requests], ["unresolved"])
+        self.assertEqual(self.export()[0]["attempts"], 2)
+
+    def test_resume_restores_uncertainty_for_legacy_prequeued_requests(self):
+        self.write(row("unresolved"))
+        self.server.list_status = 503
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            self.run_job(max_attempts=2)
+        finished = "2026-12-12T00:00:00.000+00:00"
+        error = {"code": "request_outcome_unknown", "http_status": None, "retryable": False}
+        with state.layout(self.work, write=True) as db:
+            state.reserve(db, "unresolved", 1)
+            # Older runners requeued the row before checking service availability.
+            with db:
+                db.execute("UPDATE requests SET status='pending' WHERE id='unresolved'")
+                db.execute(
+                    "UPDATE attempts SET outcome='uncertain', finished_at=?, error=? "
+                    "WHERE id='unresolved' AND number=1", (finished, json.dumps(error)),
+                )
+
+        self.server.list_status = 200
+        report = self.run_job(max_attempts=2)
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(report["counts"]["uncertain"], 1)
+        exported = self.export()[0]
+        self.assertEqual((exported["attempts"], exported["completed_at"], exported["error"]),
+                         (1, finished, error))
+
     def test_remote_opt_in_and_private_state_checks(self):
         self.write(row("job"))
         with self.assertRaisesRegex(ValueError, "allow-remote"):
             self.run_job(origin="https://example.invalid/v1")
-        self.work.mkdir(mode=0o755)
+        self.work.mkdir()
+        self.work.chmod(0o755)  # mkdir respects the caller’s umask.
         with self.assertRaisesRegex(ValueError, "operator-owned"):
             self.run_job()
         self.work.chmod(0o700)

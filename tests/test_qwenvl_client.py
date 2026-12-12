@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from pg_qwenvl import DEFAULT_MODEL
 from pg_qwenvl.__main__ import main
-from pg_qwenvl.client import MAX_IMAGE_BYTES, Client, ClientError, Media
+from pg_qwenvl.client import MAX_IMAGE_BYTES, MAX_RESPONSE_BYTES, Client, ClientError, Media
 from pg_qwenvl.smoke import _png, run
 
 
@@ -27,7 +27,22 @@ class DemoModelHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(payload).encode())
 
     def do_GET(self):
-        if self.path.endswith("/redirect/v1/models"):
+        if self.path == "/chunked/v1/models":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b'a\r\n{"data":')
+        elif self.path == "/large/v1/models":
+            self.send_response(200)
+            self.send_header("Content-Length", str(MAX_RESPONSE_BYTES + 1))
+            self.end_headers()
+        elif self.path == "/short/v1/models":
+            # Even a parseable prefix is not a complete HTTP response.
+            self.send_response(200)
+            self.send_header("Content-Length", "32")
+            self.end_headers()
+            self.wfile.write(b'{"data":[]}')
+        elif self.path.endswith("/redirect/v1/models"):
             self.send_response(302)
             self.send_header("Location", "/v1/models")
             self.end_headers()
@@ -149,6 +164,13 @@ class ClientTests(unittest.TestCase):
             self.client("/wrong/v1").complete(prompt="hello")
         with self.assertRaisesRegex(ClientError, "missing message"):
             self.client("/bad/v1").complete(prompt="hello")
+
+    def test_interrupted_model_list_reports_a_client_error(self):
+        for path in ("/chunked/v1", "/short/v1"):
+            with self.subTest(path=path), self.assertRaisesRegex(ClientError, "could not complete"):
+                self.client(path).list_models()
+        with self.assertRaisesRegex(ClientError, "byte limit"):
+            self.client("/large/v1").list_models()
 
     def test_url_and_key_handling(self):
         for url in ("http://example.com/v1", self.server_url, "file:///tmp/v1",
