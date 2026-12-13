@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,11 +63,12 @@ class API(BaseHTTPRequestHandler):
             self.server.requests.append((prompt, request))
             self.server.auth.append(self.headers.get("Authorization"))
         try:
-            if prompt == "block" and previous == 0:
+            if prompt == "slow" or (prompt == "block" and previous == 0):
                 self.server.entered.set()
                 self.server.unblock.wait(5)
-            if prompt == "slow":
-                time.sleep(0.30)
+            if prompt == "paired":
+                # Prove overlap even if preparing the media request takes longer.
+                self.server.entered.wait(5)
             if prompt == "transient" and previous == 0:
                 self.reply(503, {"private": "should not be logged"})
                 return
@@ -92,6 +92,8 @@ class API(BaseHTTPRequestHandler):
             with self.server.lock:
                 self.server.active -= 1
                 self.server.finished.append(prompt)
+            if prompt == "paired":
+                self.server.unblock.set()
 
 
 class BatchTest(unittest.TestCase):
@@ -262,6 +264,7 @@ class BatchTest(unittest.TestCase):
                 ready = f"ready-{commit_first}"
                 workdir = self.folder / f"interrupted-{commit_first}"
                 self.write(row(ready), row("other", "slow"))
+                self.server.unblock.clear()
                 request_start = len(self.server.requests)
                 interrupted = False
 
@@ -271,6 +274,7 @@ class BatchTest(unittest.TestCase):
                         original_settle(db, ident, attempt, **outcome)
                     if ident == ready and not interrupted:
                         interrupted = True
+                        self.server.unblock.set()
                         raise KeyboardInterrupt
 
                 with patch.object(state, "settle", side_effect=settle):
