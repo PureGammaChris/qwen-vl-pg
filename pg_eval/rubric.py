@@ -40,7 +40,8 @@ def _agreement(a, b):
     }
 
 
-def review_report(tasks, rows, rater_a, rater_b):
+def review_report(tasks, rows, rater_a, rater_b, *, family=None):
+    """Validate all reviews in the split before selecting a task family."""
     _check(rater_a != rater_b, "Use distinct rater IDs")
     reviewers = defaultdict(dict)
     roles = {}
@@ -60,7 +61,14 @@ def review_report(tasks, rows, rater_a, rater_b):
         _check(all(criteria.values()) or bool(reason.strip()), f"Rejected task requires reason for {name}/{item_id}")
         reviewers[name][item_id] = criteria
 
-    _check(rater_a in reviewers and rater_b in reviewers, "Both raters need at least one review")
+    if family is not None:
+        tasks = {key: task for key, task in tasks.items() if task["family"] == family}
+        reviewers = {
+            name: {key: review for key, review in reviews.items() if key in tasks}
+            for name, reviews in reviewers.items()
+            if not tasks.keys().isdisjoint(reviews)
+        }
+    _check(rater_a in reviewers and rater_b in reviewers, "Both raters need at least one review in the selection")
     by_rater = {}
     for name, reviews in sorted(reviewers.items()):
         passed = sum(all(criteria.values()) for criteria in reviews.values())

@@ -105,6 +105,8 @@ def main(argv=None):
                 if len({path.resolve() for path in output_paths}) != len(output_paths):
                     raise ValueError("Each output path must be different")
                 for path in output_paths:
+                    if not path.parent.is_dir():
+                        raise ValueError(f"Output directory does not exist or is not a directory: {path.parent}")
                     if path.exists():
                         raise ValueError(f"Output already exists: {path}")
                 backend = _build_backend(args)
@@ -114,7 +116,9 @@ def main(argv=None):
                         stream.write("\n")
                 result, status = evaluate(args.data, tasks, args.output, backend, args.timings)
             elif args.command == "review":
-                result = review_report(tasks, read_jsonl(args.reviews), args.rater_a, args.rater_b)
+                result = review_report(
+                    split_tasks, read_jsonl(args.reviews), args.rater_a, args.rater_b, family=args.family,
+                )
             else:
                 gold = load_gold(args.data, split_tasks, selected)
 

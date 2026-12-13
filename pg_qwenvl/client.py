@@ -10,6 +10,7 @@ import stat
 import time
 from collections import Counter
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 from typing import Sequence
 from urllib.error import HTTPError, URLError
@@ -194,11 +195,17 @@ class Client:
         request = Request(self.base_url + route, data=data, headers=headers)
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
+                expected = response.length
+                if expected is not None and expected > MAX_RESPONSE_BYTES:
+                    raise ClientError("model API response exceeds the byte limit")
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
+                # A bounded HTTPResponse.read can return a short body without raising IncompleteRead.
+                if expected is not None and len(raw) < expected:
+                    raise HTTPException("incomplete model API response")
         except HTTPError as error:
             error.close()
             raise HttpStatusError(error.code, route) from error
-        except (URLError, OSError, TimeoutError) as error:
+        except (URLError, OSError, HTTPException) as error:
             raise ClientError(f"could not complete model API request at {route}") from error
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ClientError("model API response exceeds the byte limit")

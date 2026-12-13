@@ -38,7 +38,9 @@ python -m pg_eval run --backend qwen --base-url http://127.0.0.1:8000/v1 \
   --output /tmp/qwen.jsonl --timings /tmp/qwen-time.jsonl
 ```
 
-The runner reads task manifests and media files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative media paths it names. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
+The runner reads task manifests and media files. Keep gold manifests in a separate scoring context for a real held-out run. If mounted separately, the runner's directory needs only the selected task manifest and the relative media paths it names.
+
+For Qwen, each response must report the requested model ID and `finish_reason="stop"`. Truncated answers and replies with missing or mismatched metadata count as runtime errors. Per-item runtime errors remain in the predictions and cause an exit status of 1. The optional timings file reports end-to-end milliseconds per successful request, including preprocessing and any HTTP transport. It excludes model initialization. Record warm-up, model revision, precision, adapter commit, device, driver, and serving stack when comparing latency across environments.
 
 ```bash
 python -m pg_eval score --data /tmp/pg-eval --predictions /tmp/qwen.jsonl
@@ -108,6 +110,8 @@ Collect a second independent review for the same items. Compare two humans to ca
 python -m pg_eval review --data /tmp/pg-eval --reviews /tmp/reviews.jsonl \
   --rater-a reviewer-1 --rater-b judge-v1
 ```
+
+Use `--family ocr` to review one task family from a whole split's review file. The command validates every row against the selected split before filtering. Coverage uses the number of tasks in that family. Both named raters must have reviewed at least one item in the family.
 
 Review acceptance rates by submission batch and report review coverage. Inspect per-criterion confusion counts and Cohen's kappa with observed agreement. All-pass or all-fail criteria can leave kappa undefined. Wilson intervals assume independent reviewed items and are descriptive here because reviewed siblings may correlate. Adjudicate discordant cases before changing the rubric, then evaluate the revised version on fresh tasks.
 

@@ -34,12 +34,15 @@ def _build_backend(args):
     else:
         from pg_qwenvl.client import Client, Media
 
-        model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout)
+        model = Client(base_url=args.base_url, model=args.model, timeout=args.timeout, require_reported_model=True)
 
         def predict(prompt, path, kind):
-            return model.complete(
+            response = model.complete(
                 prompt=prompt, media=(Media(kind, path),), max_tokens=args.max_tokens
-            )["text"]
+            )
+            if response["finish_reason"] != "stop":
+                raise ValueError("evaluation response did not finish normally")
+            return response["text"]
 
     return predict
 
@@ -63,6 +66,8 @@ def evaluate(root, tasks, output, predict, timings=None):
                 latency_ms = max(1, perf_counter_ns() - started) / 1_000_000
                 if not isinstance(response, str) or len(response) > 16384:
                     raise ValueError("Expected decoded model text of at most 16384 characters")
+                # Reject unpaired surrogates before counting a success or writing its timing.
+                response.encode("utf-8")
                 row["text"] = response
                 accepted += 1
             except (RuntimeError, ValueError, OSError, KeyError) as exc:
