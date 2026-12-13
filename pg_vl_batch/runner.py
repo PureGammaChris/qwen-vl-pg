@@ -96,10 +96,11 @@ def _dispatch(
     pending = {}
 
     def record(future):
-        ident, attempt = pending.pop(future)
+        ident, attempt = pending[future]
         result, error = future.result()
         retry = bool(error and error["retryable"] and attempt < maximum)
         state.settle(db, ident, attempt, result=result, error=error, retry=retry)
+        del pending[future]
 
     with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="qwenvl-batch") as pool:
         try:
@@ -123,10 +124,13 @@ def _dispatch(
         except KeyboardInterrupt:
             # First interrupt stops further dispatch and commits in-flight outcomes if reachable.
             # A process kill leaves only the unresolved reservations marked uncertain on resume.
+            db.rollback()
             if pending:
                 wait(pending)
-                for future in list(pending):
-                    record(future)
+                for future, (ident, attempt) in list(pending.items()):
+                    # A signal after commit can leave a settled future in pending.
+                    if state.attempt_is_running(db, ident, attempt):
+                        record(future)
             raise
 
 

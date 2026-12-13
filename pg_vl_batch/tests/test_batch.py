@@ -255,6 +255,36 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(len(self.server.requests), 2)
         self.assertEqual(self.export()[0]["attempts"], 2)
 
+    def test_graceful_interrupt_keeps_responses_at_settlement_boundaries(self):
+        original_settle = state.settle
+        for commit_first in (False, True):
+            with self.subTest(commit_first=commit_first):
+                ready = f"ready-{commit_first}"
+                workdir = self.folder / f"interrupted-{commit_first}"
+                self.write(row(ready), row("other", "slow"))
+                request_start = len(self.server.requests)
+                interrupted = False
+
+                def settle(db, ident, attempt, **outcome):
+                    nonlocal interrupted
+                    if ident != ready or interrupted or commit_first:
+                        original_settle(db, ident, attempt, **outcome)
+                    if ident == ready and not interrupted:
+                        interrupted = True
+                        raise KeyboardInterrupt
+
+                with patch.object(state, "settle", side_effect=settle):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_job(workdir=workdir)
+
+                with state.layout(workdir, write=False) as db:
+                    self.assertTrue(state.summary(db)["ok"])
+                    attempts = db.execute("SELECT number, outcome FROM attempts ORDER BY id").fetchall()
+                self.assertEqual([tuple(attempt) for attempt in attempts], [(1, "succeeded"), (1, "succeeded")])
+                self.assertTrue(self.run_job(workdir=workdir)["ok"])
+                self.assertCountEqual([prompt for prompt, _ in self.server.requests[request_start:]],
+                                      [ready, "slow"])
+
     def test_preflight_failure_does_not_spend_any_attempt(self):
         self.write(row("job"))
         self.server.list_status = 503

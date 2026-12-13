@@ -236,6 +236,12 @@ def settle(db, ident: str, number: int, *, result: dict | None, error: dict | No
             raise RuntimeError("batch request was no longer reserved for recording")
 
 
+def attempt_is_running(db, ident: str, number: int) -> bool:
+    return db.execute(
+        "SELECT 1 FROM attempts WHERE id=? AND number=? AND outcome='running'", (ident, number)
+    ).fetchone() is not None
+
+
 def identity(db) -> dict:
     stored = db.execute("SELECT identity FROM batch LIMIT 2").fetchall()
     if len(stored) != 1:
