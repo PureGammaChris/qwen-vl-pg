@@ -226,6 +226,39 @@ class EvaluationTest(unittest.TestCase):
             item_panel(self.tasks, [empty, best, empty, best])[0]["point_biserial_leave_group_out"], 1
         )
 
+    def test_review_family_filters_a_validated_split(self):
+        path = self.path / "all-reviews.jsonl"
+        ids = [key for key, task in self.tasks.items() if task["family"] == "ocr"]
+        other = next(key for key in self.tasks if key not in ids)
+        rows = [
+            dict(id=item_id, rater=rater, kind="human", criteria=dict.fromkeys(CRITERIA, True), reason="")
+            for item_id, rater in ((ids[0], "a"), (ids[0], "b"), (other, "a"), (other, "c"))
+        ]
+        argv = ["review", "--data", str(self.dataset), "--reviews", str(path),
+                "--rater-a", "a", "--rater-b", "b", "--family", "ocr"]
+        write_jsonl(path, rows)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(argv), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(set(report["by_rater"]), {"a", "b"})
+        self.assertEqual(report["by_rater"]["a"]["review_coverage"], 1 / len(ids))
+        self.assertEqual(report["acceptance_agreement"]["paired"], 1)
+
+        for extra, error in (
+            (rows[-1], "Duplicate review"),
+            (dict(rows[-1], id="not-in-this-split"), "Unknown reviewed task"),
+            (dict(rows[-1], rater="d", criteria={}), "Invalid criteria"),
+        ):
+            write_jsonl(path, rows + [extra])
+            with self.subTest(error=error), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(main(argv), 2)
+                self.assertIn(error, stderr.getvalue())
+
+        write_jsonl(path, [rows[0], dict(rows[-1], rater="b")])
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(argv), 2)
+            self.assertIn("Both raters", stderr.getvalue())
+
     def test_review_acceptance_and_agreement(self):
         ids = list(self.tasks)
         rows = []

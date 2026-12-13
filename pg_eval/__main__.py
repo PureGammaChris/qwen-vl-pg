@@ -116,7 +116,9 @@ def main(argv=None):
                         stream.write("\n")
                 result, status = evaluate(args.data, tasks, args.output, backend, args.timings)
             elif args.command == "review":
-                result = review_report(tasks, read_jsonl(args.reviews), args.rater_a, args.rater_b)
+                result = review_report(
+                    split_tasks, read_jsonl(args.reviews), args.rater_a, args.rater_b, family=args.family,
+                )
             else:
                 gold = load_gold(args.data, split_tasks, selected)
 
