@@ -2,6 +2,10 @@
 
 **Maintained by PG.** Qwen-VL PG provides a resumable visual task pipeline on top of the public Qwen3-VL model family. Its primary accelerator deployment uses Huawei Ascend Atlas A2 or A3 with vLLM Ascend and CANN. The original Qwen-VL material is retained below. The upstream Qwen project retains credit for its models, weights and research.
 
+## DeepSeek V4.1 Flash 1214
+
+[Compare against the 1214 release](docs/DEEPSEEK_1214.md) using a separate local server or an explicit hosted request. Check the 48 original shards offline and compare task success and median time. DeepSeek reports joint training on NVIDIA GPUs and Huawei Ascend 950DT. PG has not verified 1214 inference on Ascend hardware.
+
 | Start here | What it covers |
 | --- | --- |
 | [Install the Python package](docs/python-package.md) | Versioned wheel for the service, batch and evaluation tools |

@@ -1,5 +1,7 @@
 # Qwen3-VL 在昇腾和 NVIDIA 上部署
 
+For DeepSeek V4.1 Flash, use the [separate 1214 service and offline checks](DEEPSEEK_1214.md). The Qwen3-VL runtime below requires its own model family.
+
 PG 维护本项目的 vLLM 推理入口。主要部署路径使用华为昇腾与 CANN，并加载 Qwen 官方 Qwen3-VL-Instruct 权重。旧版 Qwen-VL 的依赖、Web Demo、训练脚本与历史评测仍保留，可按原文档独立运行。现代推理和旧版脚本应使用不同环境。
 
 | 配置 | 硬件目标 | 容器镜像 | 推理精度 |
