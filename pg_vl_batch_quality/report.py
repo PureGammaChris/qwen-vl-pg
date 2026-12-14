@@ -84,7 +84,10 @@ def prepare(data, output, *, split, family=None, max_tokens=64):
 
 
 def report(data, manifest, candidate, *, split, family=None, baseline=None, resamples=2000,
+           expect_candidate_model=None, expect_baseline_model=None,
            min_accuracy=None, min_stop_rate=None, max_accuracy_drop=None, max_p95_ratio=None):
+    if expect_baseline_model is not None and baseline is None:
+        raise ValueError("--expect-baseline-model requires --baseline")
     tasks, all_tasks = _load_data(data, split, family)
     plan = _plan(manifest, tasks)
     # Gold is used exclusively by the offline scorer. Reuse the reference
@@ -92,6 +95,8 @@ def report(data, manifest, candidate, *, split, family=None, baseline=None, resa
     loaded_gold = load_gold(data, all_tasks, splits=(split,))
     gold = {ident: loaded_gold[ident] for ident in tasks}
     candidate_rows, candidate_source = load_export(candidate, plan)
+    if expect_candidate_model is not None and candidate_source["model"] != expect_candidate_model:
+        raise ValueError("candidate export does not report the expected model ID")
     candidate_run, candidate_outcomes = rollup(tasks, gold, candidate_rows)
     result = {
         "version": 1, "split": split, "family": family,
@@ -107,6 +112,8 @@ def report(data, manifest, candidate, *, split, family=None, baseline=None, resa
     }
     if baseline is not None:
         baseline_rows, baseline_source = load_export(baseline, plan)
+        if expect_baseline_model is not None and baseline_source["model"] != expect_baseline_model:
+            raise ValueError("baseline export does not report the expected model ID")
         baseline_run, baseline_outcomes = rollup(tasks, gold, baseline_rows)
         result["baseline"] = {"export": baseline_source, **baseline_run}
         result["paired"] = compare(

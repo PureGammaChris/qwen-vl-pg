@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
 
+from pg_qwenvl import DEFAULT_BASE_URL, DEFAULT_MODEL, deepseek
 from pg_qwenvl.client import Client, ClientError, HttpStatusError
 
 from . import SCHEMA, state
@@ -22,10 +23,13 @@ MODELS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,159}")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 TRANSIENT_HTTP = {408, 425, 429, 500, 502, 503, 504}
 MAX_RESPONSE_CHARS = 64_000
+FLASH_PROFILE = "deepseek-1214"
+FLASH_ORIGIN = "http://127.0.0.1:8001/v1"
 
 
-def _client(origin: str, model: str, timeout: float) -> Client:
-    api_key = os.environ.get("PG_VL_BATCH_API_KEY", "")
+def _client(origin: str, model: str, timeout: float, profile: str) -> Client:
+    # Never forward the default batch credential to the second local service.
+    api_key = "" if profile == FLASH_PROFILE else os.environ.get("PG_VL_BATCH_API_KEY", "")
     if len(api_key) > 4096 or any(not 33 <= ord(char) <= 126 for char in api_key):
         raise ValueError("PG_VL_BATCH_API_KEY must contain only visible ASCII and no whitespace")
     return Client(
@@ -61,16 +65,18 @@ def _result(response: dict) -> tuple[dict | None, dict | None]:
     }, None
 
 
-def _attempt(row: Request, root_fd: int, origin: str, model: str, timeout: float):
+def _attempt(row: Request, root_fd: int, settings: dict):
     try:
+        client = _client(settings["base_url"], settings["model"], settings["request_timeout"],
+                         settings.get("profile", "default"))
         if row.media:
             with tempfile.TemporaryDirectory(prefix="pg-vl-batch-media-") as directory:
                 media = snapshot(root_fd, row, Path(directory))
-                response = _client(origin, model, timeout).complete(
+                response = client.complete(
                     prompt=row.prompt, media=media, max_tokens=row.max_tokens
                 )
         else:
-            response = _client(origin, model, timeout).complete(prompt=row.prompt, max_tokens=row.max_tokens)
+            response = client.complete(prompt=row.prompt, max_tokens=row.max_tokens)
     except MediaError as error:
         return None, _error(error.code)
     except HttpStatusError as error:
@@ -108,10 +114,7 @@ def _dispatch(db, rows: list[Request], root_fd: int, settings: dict, parallel: i
                 for row in state.available(db, free):
                     ident, attempt = row["id"], row["attempts"] + 1
                     state.reserve(db, ident, attempt)
-                    future = pool.submit(
-                        _attempt, requests[ident], root_fd, settings["base_url"],
-                        settings["model"], settings["request_timeout"],
-                    )
+                    future = pool.submit(_attempt, requests[ident], root_fd, settings)
                     pending[future] = (ident, attempt)
                 if pending:
                     completed, _ = wait(pending, timeout=0.20, return_when=FIRST_COMPLETED)
@@ -135,14 +138,27 @@ def run(
     manifest: Path,
     workdir: Path,
     root: Path | None,
-    origin: str,
-    model: str,
+    origin: str | None = None,
+    model: str | None = None,
+    profile: str = "default",
     request_timeout: float,
     parallel: int,
     max_attempts: int,
     retry_uncertain: bool,
     allow_remote: bool,
 ) -> dict:
+    if profile == FLASH_PROFILE:
+        origin = FLASH_ORIGIN if origin is None else origin
+        if allow_remote or not re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}/v1/?", origin):
+            raise ValueError("deepseek-1214 requires http://127.0.0.1:PORT/v1 without --allow-remote")
+        if model is not None and model != deepseek.WEIGHTS:
+            raise ValueError(f"deepseek-1214 requires the exact served ID {deepseek.WEIGHTS}")
+        model = deepseek.WEIGHTS
+    elif profile == "default":
+        origin = DEFAULT_BASE_URL if origin is None else origin
+        model = DEFAULT_MODEL if model is None else model
+    else:
+        raise ValueError("unknown batch profile")
     if not isinstance(model, str) or not MODELS.fullmatch(model):
         raise ValueError("model must be an exact served ID of 1–160 portable characters")
     if (
@@ -151,7 +167,7 @@ def run(
         or type(max_attempts) is not int or not 1 <= max_attempts <= 5
     ):
         raise ValueError("timeout 1–600, parallel 1–8 and attempts 1–5 are supported")
-    client = _client(origin, model, request_timeout)
+    client = _client(origin, model, request_timeout, profile)
     endpoint = urlsplit(client.base_url)
     if endpoint.hostname not in LOOPBACK and not allow_remote:
         raise ValueError("non-loopback endpoints require explicit --allow-remote and HTTPS")
@@ -161,6 +177,12 @@ def run(
         "version": SCHEMA, "manifest_sha256": manifest_sha, "media_root": str(rooted), "model": model,
         "base_url": client.base_url, "request_timeout": request_timeout, "max_attempts": max_attempts,
     }
+    if profile == FLASH_PROFILE:
+        for number, row in enumerate(rows, 1):
+            if len(row.media) > 1 or any(asset.kind != "image" for asset in row.media):
+                raise ValueError(f"manifest row {number}: deepseek-1214 accepts text or one still image")
+        # Only new opt-in batches extend the identity. Older Qwen jobs still resume unchanged.
+        settings.update(profile=profile, target_hf_revision=deepseek.REVISION)
     with state.layout(workdir, write=True) as db:
         state.init(db, settings, rows)
         state.recover(db, retry_uncertain=retry_uncertain, max_attempts=max_attempts)

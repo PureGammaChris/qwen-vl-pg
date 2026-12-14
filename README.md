@@ -6,6 +6,8 @@
 
 [Compare against the 1214 release](docs/DEEPSEEK_1214.md) using a separate local server or an explicit hosted request. Check the 48 original shards offline and compare task success and median time. DeepSeek reports joint training on NVIDIA GPUs and Huawei Ascend 950DT. PG has not verified 1214 inference on Ascend hardware.
 
+For a reproducible OCR comparison, use the [resumable Flash batch profile](pg_vl_batch_quality/README.md#compare-qwen-and-flash-on-the-same-ocr-tasks). It keeps Qwen and Flash in separate work directories, checks model IDs on both sides and leaves reference labels with the offline scorer.
+
 | Start here | What it covers |
 | --- | --- |
 | [Install the Python package](docs/python-package.md) | Versioned wheel for the service, batch and evaluation tools |

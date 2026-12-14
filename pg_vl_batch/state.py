@@ -247,6 +247,7 @@ def summary(db) -> dict:
         counts[row[0]] = row[1]
     return {
         "version": SCHEMA, "model": job["model"], "manifest_sha256": job["manifest_sha256"],
+        **{key: job[key] for key in ("profile", "target_hf_revision") if key in job},
         "total": sum(counts.values()), "counts": counts,
         "ok": counts["succeeded"] > 0 and counts["succeeded"] == sum(counts.values()),
     }

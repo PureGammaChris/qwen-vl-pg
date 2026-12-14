@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from pg_eval.fixtures import make_fixtures, write_jsonl
 from pg_eval.verify import load_gold, load_tasks, read_jsonl
+from pg_qwenvl.deepseek import WEIGHTS
 from pg_vl_batch import state
 from pg_vl_batch.manifest import load
 from pg_vl_batch.runner import run
@@ -131,6 +132,22 @@ class QwenBatchQualityTest(unittest.TestCase):
                 write_jsonl(self.candidate, [{**self.rows[0], field: value}, *self.rows[1:]])
                 with self.assertRaisesRegex(ValueError, "batch export"):
                     self._score()
+
+    def test_expected_model_ids_reject_swapped_or_empty_exports(self):
+        write_jsonl(self.baseline, self.rows)
+        write_jsonl(self.candidate, _synthetic_reference_rows(self.data, self.manifest, model=WEIGHTS))
+        options = dict(baseline=self.baseline, expect_candidate_model=WEIGHTS, expect_baseline_model="fixture")
+        result = self._score(**options)
+        self.assertEqual(result["candidate"]["export"]["model"], WEIGHTS)
+        with self.assertRaisesRegex(ValueError, "candidate export"):
+            self._score(**(options | {"expect_candidate_model": "fixture"}))
+        with self.assertRaisesRegex(ValueError, "baseline export"):
+            self._score(**(options | {"expect_baseline_model": WEIGHTS}))
+        with self.assertRaisesRegex(ValueError, "requires --baseline"):
+            self._score(expect_baseline_model="fixture")
+        self.candidate.write_text("")
+        with self.assertRaisesRegex(ValueError, "candidate export"):
+            self._score(**options)
 
     def test_manifest_rejects_altered_prompt_and_asset_binding(self):
         for field in ("prompt", "asset"):

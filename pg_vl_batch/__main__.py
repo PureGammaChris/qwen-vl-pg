@@ -8,11 +8,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from pg_qwenvl import DEFAULT_BASE_URL, DEFAULT_MODEL
 from pg_qwenvl.client import ClientError
 
 from . import state
-from .runner import run
+from .runner import FLASH_PROFILE, run
 
 
 def _parser():
@@ -22,8 +21,10 @@ def _parser():
     launch.add_argument("--manifest", type=Path, required=True)
     launch.add_argument("--workdir", type=Path, required=True)
     launch.add_argument("--media-root", type=Path)
-    launch.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    launch.add_argument("--model", default=DEFAULT_MODEL)
+    launch.add_argument("--profile", choices=("default", FLASH_PROFILE), default="default",
+                        help="deepseek-1214 uses a separate loopback server and a fixed model ID")
+    launch.add_argument("--base-url", help="OpenAI-compatible endpoint, default port 8000 or 8001 for Flash")
+    launch.add_argument("--model", help="exact served ID, defaults to Qwen3-VL unless using a profile")
     launch.add_argument("--parallel", type=int, default=2)
     launch.add_argument("--request-timeout", type=float, default=90.0)
     launch.add_argument("--max-attempts", type=int, default=1)
@@ -47,7 +48,7 @@ def main(argv=None) -> int:
         if args.command == "run":
             summary = run(
                 manifest=args.manifest, workdir=args.workdir, root=args.media_root,
-                origin=args.base_url, model=args.model, request_timeout=args.request_timeout,
+                profile=args.profile, origin=args.base_url, model=args.model, request_timeout=args.request_timeout,
                 parallel=args.parallel, max_attempts=args.max_attempts,
                 retry_uncertain=args.retry_uncertain, allow_remote=args.allow_remote,
             )

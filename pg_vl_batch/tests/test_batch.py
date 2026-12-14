@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+from pg_qwenvl import deepseek
 from pg_qwenvl.smoke import _png
 from pg_vl_batch import state
 from pg_vl_batch.manifest import load
@@ -51,7 +52,7 @@ class API(BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.models_seen += 1
             self.server.auth.append(self.headers.get("Authorization"))
-        self.reply(self.server.list_status, {"data": [{"id": MODEL}]})
+        self.reply(self.server.list_status, {"data": [{"id": self.server.model}]})
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -75,7 +76,7 @@ class API(BaseHTTPRequestHandler):
             if prompt == "permanent":
                 self.reply(400, {"private": "should not be logged"})
                 return
-            model = "Qwen/different-model" if prompt == "wrong-model" else MODEL
+            model = "Qwen/different-model" if prompt == "wrong-model" else self.server.model
             reason = "length" if prompt == "truncated" else "stop"
             self.reply(200, {
                 "model": model,
@@ -102,6 +103,7 @@ class BatchTest(unittest.TestCase):
         self.server.auth = []
         self.server.active = self.server.peak = self.server.models_seen = 0
         self.server.list_status = 200
+        self.server.model = MODEL
         self.server.entered = threading.Event()
         self.server.unblock = threading.Event()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -251,6 +253,61 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(self.server.requests, [])
         self.server.list_status = 200
         self.assertTrue(self.run_job()["ok"])
+
+    def test_flash_cli_pins_identity_and_resumes_without_credentials(self):
+        self.server.model = deepseek.WEIGHTS
+        self.folder.joinpath("receipt.png").write_bytes(PNG)
+        self.write(row("one"), row("two", media=(asset("image", "receipt.png", PNG),)))
+        argv = [
+            sys.executable, "-m", "pg_vl_batch", "run", "--manifest", str(self.manifest),
+            "--workdir", str(self.work), "--base-url", self.origin, "--profile", "deepseek-1214",
+        ]
+        with patch.dict(os.environ, {"PG_VL_BATCH_API_KEY": "default-only", "DEEPSEEK_API_KEY": "cloud-only"}):
+            summary = json.loads(subprocess.check_output(argv, timeout=10))
+            again = json.loads(subprocess.check_output(argv + ["--parallel", "1"], timeout=10))
+        self.assertEqual(summary, again)
+        self.assertEqual(summary["profile"], "deepseek-1214")
+        self.assertEqual(summary["target_hf_revision"], deepseek.REVISION)
+        self.assertTrue(summary["ok"])
+        self.assertEqual(self.server.auth, [None] * 3)
+        self.assertEqual(self.server.models_seen, 1)
+        self.assertEqual([r["model"] for _, r in self.server.requests], [deepseek.WEIGHTS] * 2)
+        content = dict(self.server.requests)["two"]["messages"][0]["content"]
+        self.assertEqual([item["type"] for item in content], ["text", "image_url"])
+        self.assertEqual([r["result"]["model"] for r in self.export()], [deepseek.WEIGHTS] * 2)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.run_job(model=deepseek.WEIGHTS)
+        with patch.object(deepseek, "REVISION", "f" * 40), self.assertRaisesRegex(ValueError, "differs"):
+            self.run_job(profile="deepseek-1214", model=None)
+
+    def test_flash_rejects_unpinned_routes_and_unsupported_manifest_before_work(self):
+        self.write(row("text"))
+        flags = {"profile": "deepseek-1214", "model": None}
+        for options in ({"model": "deepseek-flash"}, {"allow_remote": True},
+                        {"origin": "https://example.invalid/v1"}, {"origin": "http://127.0.0.1:0/v1"},
+                        {"origin": "http://127.0.0.1:8080/other/v1"}, {"profile": "unknown"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.run_job(**(flags | options))
+        photo = asset("image", "a.png", PNG)
+        clip = asset("video", "a.mp4", MP4_SIGNATURE)
+        for media in ((clip,), (photo, clip), (photo, photo)):
+            self.write(row("text"), row("bad", media=media))
+            with self.assertRaisesRegex(ValueError, "row 2"):
+                self.run_job(**flags)
+        self.assertFalse(self.work.exists())
+        self.assertEqual(self.server.models_seen, 0)
+        self.assertEqual(self.server.requests, [])
+
+    def test_flash_requires_matching_list_and_response_id(self):
+        self.write(row("job", "wrong-model"))
+        with self.assertRaisesRegex(RuntimeError, "absent"):
+            self.run_job(profile="deepseek-1214", model=None)
+        self.assertEqual(self.server.requests, [])
+        self.server.model = deepseek.WEIGHTS
+        self.assertFalse(self.run_job(profile="deepseek-1214", model=None)["ok"])
+        result = self.export()[0]
+        self.assertEqual(result["attempts"], 1)
+        self.assertEqual(result["error"]["code"], "response_protocol_error")
 
     def test_remote_opt_in_and_private_state_checks(self):
         self.write(row("job"))

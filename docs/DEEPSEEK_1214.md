@@ -42,6 +42,30 @@ python -m pg_qwenvl.deepseek infer --port 8001 --image page.png --prompt '只返
 python -m pg_qwenvl.deepseek infer --hosted --image sample.png --prompt '只返回发票总额'
 ```
 
+## 同一批票据分开运行再配对评分
+
+假设已按[批处理评测说明](../pg_vl_batch_quality/README.md)准备好两个目录。设置 `DATA_MODEL_VIEW` 指向任务和媒体目录，设置 `DATA_WITH_GOLD` 指向离线评分用的同一批任务、媒体和参考答案。以下示例使用开发集 OCR，两个本机服务分别监听 8000 和 8001 端口。
+
+```bash
+mkdir -m 700 paired-ocr
+python -m pg_vl_batch_quality prepare --data "$DATA_MODEL_VIEW" --split dev --family ocr \
+  --output paired-ocr/requests.jsonl
+python -m pg_vl_batch run --manifest paired-ocr/requests.jsonl --media-root "$DATA_MODEL_VIEW" \
+  --workdir paired-ocr/qwen --parallel 2
+python -m pg_vl_batch run --manifest paired-ocr/requests.jsonl --media-root "$DATA_MODEL_VIEW" \
+  --workdir paired-ocr/flash --parallel 2 --profile deepseek-1214
+python -m pg_vl_batch export --workdir paired-ocr/qwen --output paired-ocr/qwen.jsonl
+python -m pg_vl_batch export --workdir paired-ocr/flash --output paired-ocr/flash.jsonl
+python -m pg_vl_batch_quality score --data "$DATA_WITH_GOLD" --split dev --family ocr \
+  --manifest paired-ocr/requests.jsonl --baseline paired-ocr/qwen.jsonl --candidate paired-ocr/flash.jsonl \
+  --expect-baseline-model Qwen/Qwen3-VL-4B-Instruct \
+  --expect-candidate-model deepseek-ai/DeepSeek-V4.1-Flash-1214 --output paired-ocr/score.json
+```
+
+中断后，只重跑对应的 `run` 命令即可恢复进度。更换服务或目标版本时使用新工作目录。Flash 批处理仅连接本机，使用固定模型 ID，不继承任何服务密钥，拒绝视频和多图请求。详情见[批处理约束](../pg_vl_batch/README.md#可选的本机-flash-1214-对照)。导出与报告不会覆盖同名文件。
+
+报告会检查双方声明的模型名、输入指纹及有序任务清单。缺失、失败和非正常停止都计入质量评测。配对延时只统计两边正常结束的最后一次请求，不含重试和退避。请另行记录端到端总耗时。
+
 ## 质量和耗时如何一起比较
 
 [官方模型卡](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)给出的 Terminal-Bench 4.1 得分从 1017 的 39.2 提高到 1214 的 61.1，OSWorld V2.1 从 78.9 提高到 83.3。官方将等待时间的改善归因于并行调用工具。以上是上游评测。PG 对照时需要单独测量本地端到端时间。

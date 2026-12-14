@@ -48,6 +48,12 @@ Latency is nearest-rank p50, p95 and p99 from final successful `stop` responses.
 
 Paired quality compares all selected task IDs and preserves groups when calculating the bootstrap interval and sign-permutation statistic. Synthetic tests establish the workflow's behavior. External corpus quality, hardware placement and runtime compatibility need independent evidence. Use the [hardware acceptance workflow](../pg_acceptance/) for a paired accelerator comparison.
 
+## Compare Qwen and Flash on the same OCR tasks
+
+Prepare once with `--family ocr` and reuse that manifest for both runs. Keep the Qwen job on port 8000. For the second job use a new work directory and `--profile deepseek-1214` on a separate local server at `http://127.0.0.1:8001/v1`. This profile accepts text and single images. The runner rejects multi-image or video manifests before dispatch, never sends credentials and checks the dated model ID in the model listing and every reply. Keep the server's checkpoint receipt alongside the run summary. The target revision in SQLite protects resume identity but cannot attest the loaded tensors.
+
+Add `--expect-baseline-model Qwen/Qwen3-VL-4B-Instruct --expect-candidate-model deepseek-ai/DeepSeek-V4.1-Flash-1214` to `score` with the same `--family ocr` filter. These optional checks reject swapped exports and empty files even when their task IDs match the plan. Set the expected baseline to your actual Qwen ID. See the [paired CLI example](../docs/DEEPSEEK_1214.md#同一批票据分开运行再配对评分).
+
 ## Offline checks
 
 ```bash

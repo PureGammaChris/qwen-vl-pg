@@ -24,6 +24,8 @@ def _parser():
     score.add_argument("--manifest", type=Path, required=True)
     score.add_argument("--candidate", type=Path, required=True)
     score.add_argument("--baseline", type=Path)
+    score.add_argument("--expect-candidate-model", help="reject a missing or different candidate model ID")
+    score.add_argument("--expect-baseline-model", help="require a baseline export with this model ID")
     score.add_argument("--resamples", type=int, default=2000)
     score.add_argument("--min-accuracy", type=float)
     score.add_argument("--min-stop-rate", type=float)
