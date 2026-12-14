@@ -51,9 +51,9 @@ mkdir -m 700 paired-ocr
 python -m pg_vl_batch_quality prepare --data "$DATA_MODEL_VIEW" --split dev --family ocr \
   --output paired-ocr/requests.jsonl
 python -m pg_vl_batch run --manifest paired-ocr/requests.jsonl --media-root "$DATA_MODEL_VIEW" \
-  --workdir paired-ocr/qwen --parallel 2
+  --workdir paired-ocr/qwen --parallel 2 --record-timing
 python -m pg_vl_batch run --manifest paired-ocr/requests.jsonl --media-root "$DATA_MODEL_VIEW" \
-  --workdir paired-ocr/flash --parallel 2 --profile deepseek-1214
+  --workdir paired-ocr/flash --parallel 2 --record-timing --profile deepseek-1214
 python -m pg_vl_batch export --workdir paired-ocr/qwen --output paired-ocr/qwen.jsonl
 python -m pg_vl_batch export --workdir paired-ocr/flash --output paired-ocr/flash.jsonl
 python -m pg_vl_batch_quality score --data "$DATA_WITH_GOLD" --split dev --family ocr \
@@ -64,9 +64,20 @@ python -m pg_vl_batch_quality score --data "$DATA_WITH_GOLD" --split dev --famil
 
 中断后，只重跑对应的 `run` 命令即可恢复进度。更换服务或目标版本时使用新工作目录。Flash 批处理仅连接本机，使用固定模型 ID，不继承任何服务密钥，拒绝视频和多图请求。详情见[批处理约束](../pg_vl_batch/README.md#可选的本机-flash-1214-对照)。导出与报告不会覆盖同名文件。
 
-报告会检查双方声明的模型名、输入指纹及有序任务清单。缺失、失败和非正常停止都计入质量评测。配对延时只统计两边正常结束的最后一次请求，不含重试和退避。请另行记录端到端总耗时。
+### 解读配对报告
 
-## 质量和耗时如何一起比较
+评分器核对模型名、输入指纹和任务清单，按任务 ID 配对。严格准确率以完整清单为分母，缺失、失败和非正常停止都算未答对。两组应保持相同的硬件条件、预热、并发、超时和尝试预算。后面三项由评分器核对，硬件和预热需自行记录。
+
+| 报告字段 | 如何解读 |
+| --- | --- |
+| `paired.latency` | 仅比较两边都正常结束的最后一次 HTTP 请求。`--max-p95-ratio` 仍只约束这个指标 |
+| `paired.end_to_end` | 从每条首次预留尝试到最终成功或失败，含媒体准备、重试和退避。看 `matched_terminal` 和 `matched_fraction` 确认覆盖率，未完成的行没有耗时 |
+| `paired.end_to_end.paired_delta` | 先按任务计算 Flash 减 Qwen 的毫秒差，再取 p50、p95、p99。负值表示 Flash 更快 |
+| `paired.end_to_end.quality_regression_ordinals` | Qwen 答对、Flash 未答对的清单序号，从 0 开始。可回到受控环境逐条复核 |
+
+`paired.end_to_end.pareto_improvement` 为 `true` 表示这批任务上准确率不降、p50 和 p95 均不增加，且至少一项严格改善。完全持平或出现指标退化时为 `false`。计时缺失或精度不足、策略不同、出现未结算尝试、失败或非正常结束、独立任务组少于两组、双方均未答对任何任务时，结论为 `null`，原因见 `inconclusive_reasons`。该结果仅描述本次样本，不代表统计显著性或昇腾实卡性能。
+
+## 用独立工具比较其他任务的质量和耗时
 
 [官方模型卡](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)给出的 Terminal-Bench 4.1 得分从 1017 的 39.2 提高到 1214 的 61.1，OSWorld V2.1 从 78.9 提高到 83.3。官方将等待时间的改善归因于并行调用工具。以上是上游评测。PG 对照时需要单独测量本地端到端时间。
 

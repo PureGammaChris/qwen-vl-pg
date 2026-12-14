@@ -78,6 +78,9 @@ def _slice(tasks, outcomes, rows):
     count = len(tasks)
     latency = latency_summary(latencies)
     latency["coverage"] = len(latencies) / count
+    elapsed = latency_summary(rows[i]["elapsed_ms"] for i in tasks if "elapsed_ms" in rows.get(i, {}))
+    elapsed["coverage"] = elapsed["samples"] / count
+    elapsed["interrupted"] = sum(rows.get(i, {}).get("timing", {}).get("interrupted", False) for i in tasks)
     return {
         "quality": summarize(tasks, outcomes)["overall"],
         "operation": {
@@ -89,6 +92,7 @@ def _slice(tasks, outcomes, rows):
             "latest_error_codes": dict(sorted(failures.items())),
             "latest_http_statuses": dict(sorted(statuses.items())),
             "successful_stop_latency": latency,
+            "end_to_end": elapsed,
         },
     }
 
@@ -123,12 +127,53 @@ def _paired_latency(task_ids, baseline, candidate):
     }
 
 
+def _paired_wall(tasks, baseline, candidate, quality):
+    """Keep terminal failures in timings, but never reward a faster failed response."""
+    old, old_scores = baseline
+    new, new_scores = candidate
+    ids = [i for i in tasks if "elapsed_ms" in old.get(i, {}) and "elapsed_ms" in new.get(i, {})]
+    a = latency_summary(old[i]["elapsed_ms"] for i in ids)
+    b = latency_summary(new[i]["elapsed_ms"] for i in ids)
+    reasons = []
+    if len(ids) != len(tasks):
+        reasons.append("incomplete paired wall times")
+    if ids and old[ids[0]]["timing"]["policy"] != new[ids[0]]["timing"]["policy"]:
+        reasons.append("different run policies")
+    if any(row["timing"]["interrupted"] for i in ids for row in (old[i], new[i])):
+        reasons.append("interrupted attempts")
+    if any(row["elapsed_ms"] <= 0 for i in ids for row in (old[i], new[i])):
+        reasons.append("insufficient clock resolution")
+    if any(not _successful_stop(row) for i in ids for row in (old[i], new[i])):
+        reasons.append("failed or non-stop requests")
+    if quality["groups"] < 2:
+        reasons.append("fewer than two independent task groups")
+    if not quality["candidate_accuracy"] and not quality["baseline_accuracy"]:
+        reasons.append("neither run solved a task")
+    improved = None
+    if not reasons:
+        delta = quality["accuracy_delta"]
+        improved = (delta >= 0 and b["p50_ms"] <= a["p50_ms"] and b["p95_ms"] <= a["p95_ms"]
+                    and (delta > 0 or b["p50_ms"] < a["p50_ms"] or b["p95_ms"] < a["p95_ms"]))
+    return {
+        "tasks": len(tasks), "matched_terminal": len(ids), "matched_fraction": len(ids) / len(tasks),
+        "baseline": a, "candidate": b, "p95_ratio": b["p95_ms"] / a["p95_ms"] if a["p95_ms"] else None,
+        "paired_delta": latency_summary(new[i]["elapsed_ms"] - old[i]["elapsed_ms"] for i in ids),
+        "quality_regression_ordinals": sorted(
+            old[i]["ordinal"] for i in tasks
+            if old_scores[i]["status"] == "correct" and new_scores[i]["status"] != "correct"
+        ),
+        "slower_tasks": sum(new[i]["elapsed_ms"] > old[i]["elapsed_ms"] for i in ids),
+        "pareto_improvement": improved, "inconclusive_reasons": reasons,
+    }
+
+
 def compare(tasks, baseline, candidate, *, resamples=2000, seed=42):
     """Compare on identical task groups and paired successful request timings."""
     baseline_rows, baseline_outcomes = baseline
     candidate_rows, candidate_outcomes = candidate
     paired = compare_models(tasks, baseline_outcomes, candidate_outcomes, resamples=resamples, seed=seed)
     paired["latency"] = _paired_latency(tasks, baseline_rows, candidate_rows)
+    paired["end_to_end"] = _paired_wall(tasks, baseline, candidate, paired["overall"])
     paired["by_modality"] = {}
     for modality in ("image", "video"):
         subset = {ident: task for ident, task in tasks.items() if media_kind(task) == modality}
@@ -140,6 +185,8 @@ def compare(tasks, baseline, candidate, *, resamples=2000, seed=42):
                 )["overall"],
                 "latency": _paired_latency(subset, baseline_rows, candidate_rows),
             }
+            section = paired["by_modality"][modality]
+            section["end_to_end"] = _paired_wall(subset, baseline, candidate, section["quality"])
     return paired
 
 

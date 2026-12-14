@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -190,6 +191,28 @@ class BatchTest(unittest.TestCase):
         self.run_job(max_attempts=2)
         self.assertEqual(len(self.server.requests), 5)
 
+    def test_timed_flash_includes_backoff_and_failures_and_locks_parallelism(self):
+        self.server.model = deepseek.WEIGHTS
+        self.write(row("retry", "transient"), row("never", "permanent"))
+        flags = dict(model=None, profile="deepseek-1214", max_attempts=2, record_timing=True)
+        self.assertFalse(self.run_job(**flags)["ok"])
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.run_job(**flags, parallel=1)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.run_job(**(flags | {"record_timing": False}))
+        retry, failed = self.export()
+        for item in (retry, failed):
+            self.assertEqual(item["version"], 2)
+            timing = item["timing"]
+            self.assertFalse(timing["interrupted"])
+            self.assertEqual(timing["policy"], {"parallel": 2, "max_attempts": 2, "request_timeout": 3})
+            self.assertIsNotNone(timing["started_at"])
+            self.assertIsNotNone(item["completed_at"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(retry["attempts"], 2)
+        duration = datetime.fromisoformat(retry["completed_at"]) - datetime.fromisoformat(retry["timing"]["started_at"])
+        self.assertGreaterEqual(duration.total_seconds(), 1)
+
     def test_default_does_not_retry_and_rejects_policy_drift(self):
         self.write(row("retry", "transient"))
         self.assertEqual(self.run_job()["counts"]["failed"], 1)
@@ -221,7 +244,7 @@ class BatchTest(unittest.TestCase):
         argv = [
             sys.executable, "-m", "pg_vl_batch", "run", "--manifest", str(self.manifest),
             "--workdir", str(self.work), "--base-url", self.origin, "--model", MODEL,
-            "--request-timeout", "3", "--max-attempts", "2",
+            "--request-timeout", "3", "--max-attempts", "2", "--record-timing",
         ]
         proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -229,19 +252,22 @@ class BatchTest(unittest.TestCase):
             with state.layout(self.work, write=False) as db:
                 self.assertEqual(state.summary(db)["counts"]["running"], 1)
             with self.assertRaises(state.Busy):
-                self.run_job(max_attempts=2)
+                self.run_job(record_timing=True, max_attempts=2)
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=5)
             self.server.unblock.set()
-        self.assertEqual(self.run_job(max_attempts=2)["counts"]["uncertain"], 1)
+        self.assertEqual(self.run_job(record_timing=True, max_attempts=2)["counts"]["uncertain"], 1)
         self.assertEqual(len(self.server.requests), 1)
         uncertain = self.export("uncertain.jsonl")[0]
         self.assertEqual(uncertain["error"]["code"], "request_outcome_unknown")
-        self.assertTrue(self.run_job(max_attempts=2, retry_uncertain=True)["ok"])
+        self.assertTrue(self.run_job(record_timing=True, max_attempts=2, retry_uncertain=True)["ok"])
         self.assertEqual(len(self.server.requests), 2)
-        self.assertEqual(self.export()[0]["attempts"], 2)
+        completed = self.export()[0]
+        self.assertEqual(completed["attempts"], 2)
+        self.assertTrue(uncertain["timing"]["interrupted"])
+        self.assertEqual(completed["timing"], uncertain["timing"])
 
     def test_preflight_failure_does_not_spend_any_attempt(self):
         self.write(row("job"))

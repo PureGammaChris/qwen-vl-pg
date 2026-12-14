@@ -54,6 +54,21 @@ Prepare once with `--family ocr` and reuse that manifest for both runs. Keep the
 
 Add `--expect-baseline-model Qwen/Qwen3-VL-4B-Instruct --expect-candidate-model deepseek-ai/DeepSeek-V4.1-Flash-1214` to `score` with the same `--family ocr` filter. These optional checks reject swapped exports and empty files even when their task IDs match the plan. Set the expected baseline to your actual Qwen ID. See the [paired CLI example](../docs/DEEPSEEK_1214.md#同一批票据分开运行再配对评分).
 
+## Compare accuracy and end-to-end time
+
+Add `--record-timing` to **both** initial `run` commands and repeat it when resuming. Use the same concurrency, timeout and attempt budget. The runner locks all three for each timed job. Export selects version 2 automatically. Existing jobs continue exporting version 1, which supports the original quality and HTTP analysis. Never mix versions in a single export.
+
+The scorer computes elapsed milliseconds from the first reservation to final success or failure on the host UTC clock. This includes media preparation, retries, backoff and any downtime in that interval. Initial queueing and startup checks are excluded. Keep clocks stable, match hardware and warm-up conditions and measure whole-job throughput separately.
+
+| Report field | Interpretation |
+| --- | --- |
+| `operation.end_to_end` under either run | Sample count, coverage, nearest-rank p50, p95, p99 and number of tasks with interrupted attempts. Terminal failures contribute time. Unfinished and unresolved tasks have no observed duration. |
+| `paired.end_to_end` | Matches terminal records by task ID, including failed requests. Check `matched_fraction` before comparing the two distributions or the candidate-to-baseline `p95_ratio`. Image and video slices appear under `paired.by_modality`. |
+| `paired.end_to_end.paired_delta` | Percentiles of per-task candidate minus baseline milliseconds. Negative values mean faster responses. `slower_tasks` counts positive differences. |
+| `paired.end_to_end.quality_regression_ordinals` | Zero-based manifest positions where the baseline was correct and the candidate was wrong, missing or failed. Review these in the original controlled environment. |
+
+`paired.end_to_end.pareto_improvement` is true when strict accuracy holds or improves, p50 and p95 both hold or fall, and at least one metric improves. Ties and trade-offs yield false. A null result comes with `inconclusive_reasons` when timing coverage or resolution is insufficient, run policies differ, either job had an interrupted attempt, a request failed or ended without `stop`, fewer than two independent task groups are available, or neither model answered any task correctly. This describes the measured cohort only. The existing `--max-p95-ratio` gate still applies to the final successful HTTP metric alone.
+
 ## Offline checks
 
 ```bash

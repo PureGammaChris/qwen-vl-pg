@@ -116,12 +116,42 @@ def _validate_payload(row):
         raise ValueError("failed, uncertain, and retry records must include an error")
 
 
+def _validated_timing(row):
+    timing = row["timing"]
+    if not isinstance(timing, dict) or set(timing) != {"started_at", "interrupted", "policy"}:
+        raise ValueError("invalid timing fields")
+    policy = timing["policy"]
+    if (not isinstance(policy, dict) or set(policy) != {"parallel", "max_attempts", "request_timeout"}
+            or type(policy["parallel"]) is not int or not 1 <= policy["parallel"] <= 8
+            or type(policy["max_attempts"]) is not int or not 1 <= policy["max_attempts"] <= 5
+            or row["attempts"] > policy["max_attempts"]
+            or type(policy["request_timeout"]) not in (int, float)
+            or not 1 <= policy["request_timeout"] <= 600):
+        raise ValueError("invalid timing policy")
+    start = timing["started_at"]
+    interrupted = timing["interrupted"]
+    if ((row["attempts"] == 0) != (start is None) or (start is not None and not _utc_time(start))
+            or type(interrupted) is not bool or (row["status"] == "uncertain" and not interrupted)
+            or (row["status"] in ("pending", "retry") and row["attempts"] >= policy["max_attempts"])
+            or (row["status"] == "pending" and row["attempts"] > 0 and not interrupted)
+            or (interrupted and row["attempts"] < (1 if row["status"] in ("uncertain", "pending") else 2))):
+        raise ValueError("timing differs from request lifecycle")
+    if row["status"] in ("succeeded", "failed"):
+        elapsed = datetime.fromisoformat(row["completed_at"]) - datetime.fromisoformat(start)
+        ms = elapsed.total_seconds() * 1000
+        if not _finite_ms(ms) or (row["result"] and ms + 1 < row["result"]["latency_ms"]):
+            raise ValueError("inconsistent request wall time")
+        row["elapsed_ms"] = round(ms, 3)
+    return policy
+
+
 def load_export(path, plan):
     """Validate each result against a precomputed runner manifest identity."""
     rows = {}
     digest = hashlib.sha256()
     read_bytes = 0
     model = None
+    version = policy = None
     descriptor = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(descriptor, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
@@ -135,8 +165,13 @@ def load_export(path, plan):
             try:
                 row = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs,
                                  parse_float=_parse_float, parse_constant=_invalid_json_number)
-                if not isinstance(row, dict) or set(row) != _EXPORT_KEYS or type(row["version"]) is not int or row["version"] != 1:
-                    raise ValueError("expected a version-1 batch export record")
+                if (not isinstance(row, dict) or type(row.get("version")) is not int
+                        or row["version"] not in (1, 2) or version not in (None, row["version"])):
+                    raise ValueError("expected a single batch export version (1 or 2)")
+                version = row["version"]
+                keys = _EXPORT_KEYS if version == 1 else _EXPORT_KEYS | {"timing"}
+                if set(row) != keys:
+                    raise ValueError("invalid batch export fields")
                 ident = row["id"]
                 if not isinstance(ident, str) or ident not in plan["requests"] or ident in rows:
                     raise ValueError("unknown or duplicate task ID")
@@ -153,8 +188,16 @@ def load_export(path, plan):
                 if not _short_text(row["model"], 256) or (model is not None and row["model"] != model):
                     raise ValueError("one batch export must describe one declared model")
                 _validate_payload(row)
+                if version == 2:
+                    current = _validated_timing(row)
+                    if policy is not None and current != policy:
+                        raise ValueError("timing policy differs within the export")
+                    policy = current
             except (ValueError, RecursionError) as exc:
                 raise ValueError(f"invalid batch export at line {line_number}: {exc}") from exc
             rows[ident] = row
             model = row["model"]
-    return rows, {"sha256": digest.hexdigest(), "records": len(rows), "model": model}
+    source = {"sha256": digest.hexdigest(), "records": len(rows), "model": model}
+    if version == 2:
+        source["timing_policy"] = policy
+    return rows, source

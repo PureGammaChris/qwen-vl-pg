@@ -253,22 +253,41 @@ def summary(db) -> dict:
     }
 
 
+def export_version(job: dict) -> int:
+    return 2 if "timed_parallel" in job else 1
+
+
 def export(db, output: Path) -> int:
     job = identity(db)
+    version = export_version(job)
+    query = "SELECT * FROM requests ORDER BY ordinal"
+    if version == 2:
+        # A single statement snapshots request and attempt state, even during a live export.
+        query = """
+            SELECT r.*, a.started_at,
+                   EXISTS(SELECT 1 FROM attempts u WHERE u.id=r.id AND u.outcome='uncertain') interrupted
+            FROM requests r LEFT JOIN attempts a ON a.id=r.id AND a.number=1 ORDER BY r.ordinal
+        """
     fd, filename = tempfile.mkstemp(prefix=".pg-vl-batch-", dir=output.parent)
     temp = Path(filename)
     count = 0
     try:
         with os.fdopen(fd, "wb") as stream:
-            for row in db.execute("SELECT * FROM requests ORDER BY ordinal"):
+            for row in db.execute(query):
                 value = {
-                    "version": SCHEMA, "id": row["id"], "ordinal": row["ordinal"],
+                    "version": version, "id": row["id"], "ordinal": row["ordinal"],
                     "modalities": json.loads(row["modalities"]), "status": row["status"],
                     "attempts": row["attempts"], "model": job["model"], "request_sha256": row["req_hash"],
                     "manifest_sha256": job["manifest_sha256"], "completed_at": row["completed_at"],
                     "result": json.loads(row["result"]) if row["result"] is not None else None,
                     "error": json.loads(row["error"]) if row["error"] is not None else None,
                 }
+                if version == 2:
+                    value["timing"] = {
+                        "started_at": row["started_at"], "interrupted": bool(row["interrupted"]),
+                        "policy": {"parallel": job["timed_parallel"], "max_attempts": job["max_attempts"],
+                                   "request_timeout": job["request_timeout"]},
+                    }
                 stream.write(stable(value) + b"\n")
                 count += 1
             stream.flush()

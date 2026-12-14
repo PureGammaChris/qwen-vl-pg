@@ -26,6 +26,8 @@ def _parser():
     launch.add_argument("--base-url", help="OpenAI-compatible endpoint, default port 8000 or 8001 for Flash")
     launch.add_argument("--model", help="exact served ID, defaults to Qwen3-VL unless using a profile")
     launch.add_argument("--parallel", type=int, default=2)
+    launch.add_argument("--record-timing", action="store_true",
+                        help="lock concurrency on resume and export version 2 per-request wall times")
     launch.add_argument("--request-timeout", type=float, default=90.0)
     launch.add_argument("--max-attempts", type=int, default=1)
     launch.add_argument("--retry-uncertain", action="store_true", help="retry unresolved dispatches if budget remains")
@@ -49,7 +51,7 @@ def main(argv=None) -> int:
             summary = run(
                 manifest=args.manifest, workdir=args.workdir, root=args.media_root,
                 profile=args.profile, origin=args.base_url, model=args.model, request_timeout=args.request_timeout,
-                parallel=args.parallel, max_attempts=args.max_attempts,
+                parallel=args.parallel, max_attempts=args.max_attempts, record_timing=args.record_timing,
                 retry_uncertain=args.retry_uncertain, allow_remote=args.allow_remote,
             )
             _out(summary)
@@ -58,7 +60,8 @@ def main(argv=None) -> int:
             if args.command == "status":
                 _out(state.summary(db))
             else:
-                _out({"version": 1, "rows": state.export(db, args.output), "output": str(args.output)})
+                _out({"version": state.export_version(state.identity(db)),
+                      "rows": state.export(db, args.output), "output": str(args.output)})
             return 0
     except KeyboardInterrupt:
         print("pg-vl-batch: stopping after committing completed requests", file=sys.stderr)

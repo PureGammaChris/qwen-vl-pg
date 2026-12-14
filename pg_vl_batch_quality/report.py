@@ -108,6 +108,8 @@ def report(data, manifest, candidate, *, split, family=None, baseline=None, resa
         "candidate": {"export": candidate_source, **candidate_run},
         "latency_scope": "Final successful stop response only. HTTP, service queue, generation, and response body.",
         "timing_excludes": "Media preparation, local dispatch wait, previous attempts, and backoff.",
+        "end_to_end_scope": "UTC first reservation to success or failure, including retries and backoff. "
+                            "Excludes initial queueing. Descriptive cohort comparison only.",
         "evidence_scope": "Offline batch diagnostics. The exports do not attest device placement or model revision.",
     }
     if baseline is not None:

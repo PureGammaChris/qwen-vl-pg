@@ -141,6 +141,7 @@ def run(
     origin: str | None = None,
     model: str | None = None,
     profile: str = "default",
+    record_timing: bool = False,
     request_timeout: float,
     parallel: int,
     max_attempts: int,
@@ -177,6 +178,8 @@ def run(
         "version": SCHEMA, "manifest_sha256": manifest_sha, "media_root": str(rooted), "model": model,
         "base_url": client.base_url, "request_timeout": request_timeout, "max_attempts": max_attempts,
     }
+    if record_timing:
+        settings["timed_parallel"] = parallel
     if profile == FLASH_PROFILE:
         for number, row in enumerate(rows, 1):
             if len(row.media) > 1 or any(asset.kind != "image" for asset in row.media):

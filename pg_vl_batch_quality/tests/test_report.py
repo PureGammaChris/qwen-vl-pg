@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -187,6 +188,70 @@ class QwenBatchQualityTest(unittest.TestCase):
         self.assertFalse(result["gate"]["passed"])
         self.assertIsNone(result["paired"]["latency"]["p95_ratio"])
 
+    def _timed(self, elapsed, parallel=2):
+        rows = json.loads(json.dumps(self.rows))
+        start = datetime.fromisoformat(TIMESTAMP) - timedelta(milliseconds=elapsed)
+        for row in rows:
+            row.update(version=2, timing={
+                "started_at": start.isoformat(), "interrupted": False,
+                "policy": {"parallel": parallel, "max_attempts": 2, "request_timeout": 20},
+            })
+        return rows
+
+    def test_timed_paired_report_tracks_regressions_and_tail(self):
+        write_jsonl(self.baseline, self._timed(200))
+        rows = self._timed(100)
+        write_jsonl(self.candidate, rows[::-1])
+        paired = self._score(baseline=self.baseline)["paired"]["end_to_end"]
+        self.assertTrue(paired["pareto_improvement"])
+        self.assertEqual(paired["p95_ratio"], 0.5)
+        self.assertEqual(paired["paired_delta"]["p50_ms"], -100)
+        rows[0]["result"]["text"] = "wrong"
+        rows[1]["timing"] = self._timed(500)[1]["timing"]
+        write_jsonl(self.candidate, rows)
+        paired = self._score(baseline=self.baseline)["paired"]["end_to_end"]
+        self.assertIs(paired["pareto_improvement"], False)
+        self.assertEqual(paired["quality_regression_ordinals"], [0])
+        self.assertEqual(paired["slower_tasks"], 1)
+
+    def test_failed_requests_stay_in_wall_times_but_cannot_win(self):
+        write_jsonl(self.baseline, self._timed(200))
+        rows = self._timed(100)
+        rows[0].update(status="failed", attempts=2, result=None,
+                       error={"code": "http_error", "http_status": 503, "retryable": True})
+        write_jsonl(self.candidate, rows)
+        result = self._score(baseline=self.baseline)
+        stats = result["candidate"]["operation"]
+        self.assertEqual(stats["successful_stop_latency"]["samples"], len(rows) - 1)
+        self.assertEqual(stats["end_to_end"]["samples"], len(rows))
+        paired = result["paired"]["end_to_end"]
+        self.assertEqual(paired["matched_terminal"], len(rows))
+        self.assertIsNone(paired["pareto_improvement"])
+        self.assertIn("failed or non-stop requests", paired["inconclusive_reasons"])
+
+    def test_legacy_missing_interrupted_or_policy_drift_cannot_claim_pareto(self):
+        write_jsonl(self.baseline, self._timed(200))
+        interrupted = self._timed(100)
+        interrupted[0]["timing"]["interrupted"] = True
+        interrupted[0]["attempts"] = 2
+        for rows in (self.rows, self._timed(100)[1:], interrupted, self._timed(100, parallel=1)):
+            write_jsonl(self.candidate, rows)
+            paired = self._score(baseline=self.baseline)["paired"]["end_to_end"]
+            self.assertIsNone(paired["pareto_improvement"])
+            self.assertTrue(paired["inconclusive_reasons"])
+
+    def test_invalid_clock_policy_and_mixed_versions_rejected(self):
+        for timing in ({"started_at": "2027-01-01T00:00:00+00:00"}, {"started_at": None},
+                       {"interrupted": 1}, {"policy": {}}, self._timed(100, 1)[0]["timing"]):
+            rows = self._timed(100)
+            rows[0]["timing"].update(timing)
+            write_jsonl(self.candidate, rows)
+            with self.assertRaisesRegex(ValueError, "batch export"):
+                self._score()
+        write_jsonl(self.candidate, [self.rows[0], *self._timed(100)[1:]])
+        with self.assertRaisesRegex(ValueError, "single batch export version"):
+            self._score()
+
     def test_transport_complete_overlong_answer_is_invalid_to_verifier(self):
         self.rows[0]["result"]["text"] = "x" * 16385
         write_jsonl(self.candidate, self.rows)
@@ -286,7 +351,7 @@ class MixedModalitiesTest(unittest.TestCase):
                         summary = run(manifest=manifest, workdir=job, root=data,
                                       origin=f"http://127.0.0.1:{service.server_port}/v1", model="synthetic/oracle",
                                       request_timeout=5, parallel=2, max_attempts=1, retry_uncertain=False,
-                                      allow_remote=False)
+                                      allow_remote=False, record_timing=True)
                 finally:
                     service.shutdown()
                     thread.join()
@@ -296,6 +361,7 @@ class MixedModalitiesTest(unittest.TestCase):
                 self.assertEqual(state.export(connection, output), len(tasks))
             result = report(data, manifest, output, split="dev", min_stop_rate=1, min_accuracy=1)
         self.assertTrue(result["gate"]["passed"])
+        self.assertEqual(result["candidate"]["operation"]["end_to_end"]["samples"], len(tasks))
         self.assertEqual(result["candidate"]["export"]["model"], "synthetic/oracle")
         self.assertEqual(result["candidate"]["quality"]["overall"]["accuracy"], 1)
 

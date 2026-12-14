@@ -8,6 +8,8 @@
 
 For a reproducible OCR comparison, use the [resumable Flash batch profile](pg_vl_batch_quality/README.md#compare-qwen-and-flash-on-the-same-ocr-tasks). It keeps Qwen and Flash in separate work directories, checks model IDs on both sides and leaves reference labels with the offline scorer.
 
+Add `--record-timing` to both jobs to [compare accuracy and end-to-end time](pg_vl_batch_quality/README.md#compare-accuracy-and-end-to-end-time). The report counts retries, backoff and failed requests and flags individual OCR regressions even when aggregate accuracy improves.
+
 | Start here | What it covers |
 | --- | --- |
 | [Install the Python package](docs/python-package.md) | Versioned wheel for the service, batch and evaluation tools |
